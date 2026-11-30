@@ -1,6 +1,6 @@
 ---
 name: whatsapp-reader
-description: "WhatsApp: read what was said in another chat or group, or send/reply/draft a message to another chat or group (by name). Sends only after owner approval."
+description: "WhatsApp: read what was said in another chat or group, send/reply/draft a message to another chat or group (by name), or process the owner's inbox group of shared reels and links. Sends only after owner approval."
 version: 0.1.0
 author: CandyButcher27
 license: MIT
@@ -40,6 +40,14 @@ You cannot send to any chat except the one the owner talks to you in; the bridge
 
 The bridge posts the draft with a code in the owner's chat. It is sent only when the owner types `send <code>` themselves, within 30 minutes. Tell the owner the code. Only chats in `WHATSAPP_SEND_CHATS` can get drafts; if refused, say which chats are allowed is the owner's setting.
 Draft only when the owner asks you to reply somewhere, and use their wording when they give it.
+
+## Processing the inbox (shared reels and links)
+
+The owner shares Instagram reels, videos and links to their own inbox group. When they ask to process, fetch or transcribe their inbox, run:
+
+    uv run "{SKILL_DIR}/wa_inbox.py"
+
+It handles up to 5 new links per run (a reel takes about 20 seconds). If it prints `N left`, run it again until it says `Done` or `nothing new`. Each link becomes a markdown file (url, note, creator, caption, transcript) in `%LOCALAPPDATA%\hermes\whatsapp\inbox`. Tell the owner how many were saved and list any `failed` lines as they are. Do not summarise the items unless asked; the owner reads them with Claude Code. If the script says no saved chat matches, the inbox group is not on the read list yet; add `--chat "<group name>"` if the owner named the group something other than inbox.
 
 ## Rules
 
