@@ -12,7 +12,7 @@ index 6650da7f8e2..95d44098962 100644
  )
  _TEXT_INJECT_EXTS = {".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".log", ".py", ".js", ".ts", ".html", ".css"}
 diff --git a/scripts/whatsapp-bridge/bridge.js b/scripts/whatsapp-bridge/bridge.js
-index 82b6ddf0eed..100c98882d1 100644
+index 82b6ddf0eed..42186d3dd20 100644
 --- a/scripts/whatsapp-bridge/bridge.js
 +++ b/scripts/whatsapp-bridge/bridge.js
 @@ -19,12 +19,12 @@
@@ -26,11 +26,11 @@ index 82b6ddf0eed..100c98882d1 100644
  import pino from 'pino';
  import path from 'path';
 -import { mkdirSync, readFileSync, existsSync, readdirSync, unlinkSync } from 'fs';
-+import { mkdirSync, readFileSync, existsSync, readdirSync, unlinkSync, appendFileSync } from 'fs';
++import { writeFileSync, mkdirSync, readFileSync, existsSync, readdirSync, unlinkSync, appendFileSync } from 'fs';
  import { fileURLToPath } from 'url';
  import { randomBytes, createHash } from 'crypto';
  import { execFileSync } from 'child_process';
-@@ -120,6 +120,33 @@ try {
+@@ -120,6 +120,49 @@ try {
  } catch {}
  const PAIR_ONLY = args.includes('--pair-only');
  const PAIR_JSON = args.includes('--pair-json');
@@ -61,10 +61,26 @@ index 82b6ddf0eed..100c98882d1 100644
 +    fromMe: !!msg.key.fromMe, name: msg.key.fromMe ? 'me' : (msg.pushName || ''), text,
 +  }) + '\n');
 +}
++
++// Pictures and voice notes are kept only for read-list groups with no other members (the owner's inbox).
++async function saveSoloMedia(msg) {
++  const chatId = msg.key?.remoteJid || '';
++  if (!chatId.endsWith('@g.us') || chatId === HOME_GROUP || !matchesAllowedUser(chatId, READ_CHATS, SESSION_DIR)) return;
++  const m = getMessageContent(msg) || {};
++  const media = m.imageMessage || m.audioMessage || m.videoMessage || m.documentMessage;
++  if (!media) return;
++  const { participants } = await sock.groupMetadata(chatId);
++  if (participants.length !== 1) return;
++  const ext = String(media.mimetype || '').split(';')[0].split('/').pop().replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'bin';
++  const data = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage });
++  const dir = path.join(path.dirname(SESSION_DIR), 'inbox', 'media');
++  mkdirSync(dir, { recursive: true });
++  writeFileSync(path.join(dir, `${String(msg.key.id).replace(/[^0-9A-Za-z]/g, '')}.${ext}`), data);
++}
  const WHATSAPP_MODE = getArg('mode', process.env.WHATSAPP_MODE || 'self-chat'); // "bot" or "self-chat"
  const WHATSAPP_DM_POLICY = String(process.env.WHATSAPP_DM_POLICY || 'open').trim().toLowerCase();
  const WHATSAPP_GROUP_POLICY = String(process.env.WHATSAPP_GROUP_POLICY || 'pairing').trim().toLowerCase();
-@@ -400,7 +427,7 @@ function emitPairEvent(event) {
+@@ -400,7 +443,7 @@ function emitPairEvent(event) {
  }
  
  const scheduleReconnect = createReconnectScheduler(() => startSocket());
@@ -73,7 +89,7 @@ index 82b6ddf0eed..100c98882d1 100644
  
  async function startSocket() {
    const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
-@@ -550,7 +577,17 @@ async function startSocket() {
+@@ -550,7 +593,18 @@ async function startSocket() {
      ].filter(Boolean)));
  
      for (const msg of messages) {
@@ -83,6 +99,7 @@ index 82b6ddf0eed..100c98882d1 100644
 +        continue;
 +      }
 +      try { storeMessage(msg); } catch (err) { emitDebugEvent({ stage: 'store_error', error: String(err) }); }
++      saveSoloMedia(msg).catch((err) => writeJsonLine({ event: 'media_save_failed', id: msg.key?.id, error: String(err) }));
 +      const rawTs = msg.messageTimestamp;
 +      const tsMs = Number(typeof rawTs === 'object' && rawTs ? (rawTs.toNumber ? rawTs.toNumber() : rawTs.low) : rawTs) * 1000;
 +      if (tsMs && tsMs < BRIDGE_STARTED_MS - 5000) {
@@ -92,7 +109,7 @@ index 82b6ddf0eed..100c98882d1 100644
  
        const chatId = msg.key.remoteJid;
        const senderId = msg.key.participant || chatId;
-@@ -573,8 +610,20 @@ async function startSocket() {
+@@ -573,8 +627,20 @@ async function startSocket() {
  
        // Handle fromMe messages based on mode
        let fromOwner = false;
@@ -114,7 +131,7 @@ index 82b6ddf0eed..100c98882d1 100644
            emitDebugEvent({
              stage: 'ignored',
              reason: isGroup ? 'from_me_group' : 'from_me_status',
-@@ -633,7 +682,7 @@ async function startSocket() {
+@@ -633,7 +699,7 @@ async function startSocket() {
              accountId: redactWhatsAppId(sock.user?.id),
              accountLid: redactWhatsAppId(sock.user?.lid),
            });
@@ -123,7 +140,7 @@ index 82b6ddf0eed..100c98882d1 100644
              emitDebugEvent({
                stage: 'ignored',
                reason: 'self_chat_mismatch',
-@@ -651,6 +700,10 @@ async function startSocket() {
+@@ -651,6 +717,10 @@ async function startSocket() {
        // Python gateway, otherwise a pairing-code reply fires in response
        // to arbitrary incoming messages (#8389).
        if (!msg.key.fromMe) {
@@ -134,7 +151,7 @@ index 82b6ddf0eed..100c98882d1 100644
          if (WHATSAPP_MODE === 'self-chat') {
            try {
              writeJsonLine({
-@@ -857,6 +910,105 @@ app.get('/messages', (req, res) => {
+@@ -857,6 +927,105 @@ app.get('/messages', (req, res) => {
  });
  
  // Send a message
@@ -240,7 +257,7 @@ index 82b6ddf0eed..100c98882d1 100644
  app.post('/send', async (req, res) => {
    if (!sock || connectionState !== 'connected') {
      return res.status(503).json({ error: 'Not connected to WhatsApp' });
-@@ -868,23 +1020,7 @@ app.post('/send', async (req, res) => {
+@@ -868,23 +1037,7 @@ app.post('/send', async (req, res) => {
    }
  
    try {
@@ -265,7 +282,7 @@ index 82b6ddf0eed..100c98882d1 100644
  
      res.json({
        success: true,
-@@ -1094,6 +1230,26 @@ app.post('/typing', async (req, res) => {
+@@ -1094,6 +1247,26 @@ app.post('/typing', async (req, res) => {
    }
  });
  
