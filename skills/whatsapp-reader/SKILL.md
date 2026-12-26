@@ -53,5 +53,5 @@ It fetches up to 5 new links per run (a reel takes about 20 seconds) and then li
 
 - Never try to send to another chat directly; always use a draft.
 - Only chats in `WHATSAPP_READ_CHATS` are saved, and only from when they were added. Say so if a chat is missing or history is short.
-- Media shows as `[image]`, `[audio]` and so on; its content is not saved.
+- Media shows as `[image]`, `[audio]` and so on. Its content is saved only in the inbox group, where `wa_inbox.py` also transcribes voice notes.
 - Quote or summarise only what the owner asked about.

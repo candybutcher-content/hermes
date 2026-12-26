@@ -7,6 +7,7 @@ import json
 import re
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -15,6 +16,7 @@ from pathlib import Path
 import wa_read
 
 URL_RE = re.compile(r"https?://\S+")
+AUDIO = {".ogg", ".opus", ".mpeg", ".mp3", ".mp4a", ".m4a", ".aac", ".wav"}
 
 
 def pending(msgs, out):
@@ -25,12 +27,24 @@ def pending(msgs, out):
                 yield name, m, url
 
 
+def media_file(m, out):
+    return next((out / "media").glob(f"{m['id']}.*"), None)
+
+
+def voice_notes(msgs, out):
+    for m in msgs:
+        f = media_file(m, out)
+        is_audio = f and (f.suffix in AUDIO or m["text"] == "[audio]")
+        if is_audio and not (out / f"voice-{m['id']}.txt").exists():
+            yield m, f
+
+
 def done_ids(out):
     f = out / "done.txt"
     return set(f.read_text(encoding="utf-8").split()) if f.exists() else set()
 
 
-def mark_done(msgs, ids, out):
+def mark_done(msgs, ids, out, note=None, best=False):
     known = {m["id"]: m for m in msgs}
     missing = [i for i in ids if i not in known]
     if missing:
@@ -38,6 +52,9 @@ def mark_done(msgs, ids, out):
         return 1
     done = done_ids(out)
     out.mkdir(parents=True, exist_ok=True)
+    if note:
+        with (out / "notes.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": time.time(), "note": note, "best": best}, ensure_ascii=False) + "\n")
     for i in ids:
         if i not in done:
             with (out / "done.txt").open("a", encoding="utf-8") as f:
@@ -57,6 +74,11 @@ def mark_done(msgs, ids, out):
 def report(msgs, out):
     for m in msgs:
         print(f"\n{m['id']} | {datetime.fromtimestamp(m['ts']):%Y-%m-%d %H:%M}\n  {m['text']}")
+        voice, media = out / f"voice-{m['id']}.txt", media_file(m, out)
+        if voice.exists():
+            print(f"  voice note: {voice.read_text(encoding='utf-8')}")
+        elif media:
+            print(f"  file: {media}")
         for i, _ in enumerate(URL_RE.findall(m["text"])):
             f = out / f"{datetime.fromtimestamp(m['ts']):%Y%m%d}-{m['id']}-{i}.md"
             print(f"  link {i}: {f if f.exists() else 'not fetched, open it in the browser'}")
@@ -96,11 +118,15 @@ def render(m, url, info, lang, text):
     ])
 
 
-def fetch_all(todo, out, model_name):
+def fetch_all(todo, voices, out, model_name):
     from faster_whisper import WhisperModel
     from yt_dlp.utils import DownloadError
     model = WhisperModel(model_name, device="cpu", compute_type="int8")
     out.mkdir(parents=True, exist_ok=True)
+    for m, path in voices:
+        segments, _ = model.transcribe(str(path), vad_filter=True)
+        text = " ".join(s.text.strip() for s in segments) or "(no speech heard)"
+        (out / f"voice-{m['id']}.txt").write_text(text, encoding="utf-8")
     for name, m, url in todo:
         try:
             info, lang, text = fetch(url, model)
@@ -115,6 +141,8 @@ def fetch_all(todo, out, model_name):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description="Fetch links shared to the WhatsApp inbox group and list every message not marked done.")
+    p.add_argument("--note", help="with --done: one line for the weekly digest")
+    p.add_argument("--best", action="store_true", help="with --note: this is the idea to make next")
     p.add_argument("--done", nargs="+", metavar="ID", help="mark messages as handled and tick them in WhatsApp")
     p.add_argument("--chat", default="inbox", help="inbox group name, substring is enough")
     p.add_argument("--store", type=Path, default=wa_read.HERMES / "store")
@@ -130,15 +158,16 @@ def main(argv=None):
         return 1
     msgs = wa_read.load(a.store / f"{hits[0][0]}.jsonl")
     if a.done:
-        return mark_done(msgs, a.done, a.out)
+        return mark_done(msgs, a.done, a.out, a.note, a.best)
     finished = done_ids(a.out)
     msgs = [m for m in msgs if m["id"] not in finished]
     if not msgs:
         print("Inbox: nothing new.")
         return 0
     todo = list(pending(msgs, a.out))
-    if todo:
-        fetch_all(todo[:a.limit], a.out, a.model)
+    voices = list(voice_notes(msgs, a.out))
+    if todo or voices:
+        fetch_all(todo[:a.limit], voices, a.out, a.model)
     report(msgs, a.out)
     left = len(todo) - min(len(todo), a.limit)
     print(f"\n{left} links left. Run again to continue." if left else "\nDone.")
