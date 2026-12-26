@@ -6,11 +6,13 @@ import argparse
 import json
 import re
 import sys
+import subprocess
 import tempfile
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import wa_read
@@ -84,8 +86,35 @@ def report(msgs, out):
             print(f"  link {i}: {f if f.exists() else 'not fetched, open it in the browser'}")
 
 
-def fetch(url, model):
+def save_slide(entry, path):
+    if entry.get("formats"):
+        # Text on video slides animates in, so the last second shows the finished slide.
+        src = max(entry["formats"], key=lambda f: (f.get("vcodec") != "none", f.get("height") or 0))["url"]
+        cmd = ["ffmpeg", "-v", "error", "-y", "-sseof", "-1", "-i", src, "-frames:v", "1", str(path)]
+        subprocess.run(cmd, check=True, timeout=60)
+    else:
+        with urllib.request.urlopen(entry["thumbnails"][-1]["url"], timeout=30) as resp:
+            path.write_bytes(resp.read())
+
+
+def fetch_slides(info, out):
+    entries = list(info.get("entries") or [info])
+    folder = out / "slides"
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = [folder / f"{info['id']}-{i:02}.jpg" for i in range(1, len(entries) + 1)]
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(save_slide, entries, paths))
+    return "Slides, open each picture:\n" + "\n".join(map(str, paths))
+
+
+def fetch(url, model, out):
     import yt_dlp
+    if "instagram.com" in url:
+        opts = {"quiet": True, "no_warnings": True, "ignore_no_formats_error": True, "socket_timeout": 20}
+        with yt_dlp.YoutubeDL(opts) as y:
+            info = y.extract_info(url, download=False)
+        if info.get("entries") or not info.get("formats"):
+            return info, "-", fetch_slides(info, out)
     with tempfile.TemporaryDirectory() as d:
         opts = {"format": "bestaudio/best", "outtmpl": f"{d}/media.%(ext)s", "quiet": True, "no_warnings": True, "noprogress": True}
         with yt_dlp.YoutubeDL(opts) as y:
@@ -129,7 +158,7 @@ def fetch_all(todo, voices, out, model_name):
         (out / f"voice-{m['id']}.txt").write_text(text, encoding="utf-8")
     for name, m, url in todo:
         try:
-            info, lang, text = fetch(url, model)
+            info, lang, text = fetch(url, model, out)
         except DownloadError as e:
             if "Unsupported URL" not in str(e):
                 print(f"failed {url}: {str(e).splitlines()[0][:160]}")

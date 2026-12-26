@@ -54,3 +54,12 @@ def test_digest_covers_one_week_and_names_the_latest_best_idea():
     text = wa_digest.digest(map(json.dumps, rows), 900_002)
     assert "2 saved" in text and "old" not in text and text.endswith("Make next: new")
     assert wa_digest.digest([], 900_002) == ""
+
+
+def test_carousel_saves_one_numbered_picture_per_slide_in_order(tmp_path):
+    src = tmp_path / "a.jpg"
+    src.write_bytes(b"pic")
+    entry = {"formats": [], "thumbnails": [{"url": "http://127.0.0.1:9/small"}, {"url": src.as_uri()}]}
+    text = wa_inbox.fetch_slides({"id": "X", "entries": [entry, entry]}, tmp_path)
+    assert (tmp_path / "slides" / "X-02.jpg").read_bytes() == b"pic"
+    assert text.index("X-01.jpg") < text.index("X-02.jpg")
