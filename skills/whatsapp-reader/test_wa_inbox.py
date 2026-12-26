@@ -2,6 +2,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+import wa_digest
 import wa_inbox
 
 
@@ -32,3 +33,24 @@ def test_done_messages_are_recorded_even_when_the_bridge_is_off_and_not_listed_a
 
     out = capsys.readouterr().out
     assert "note b" in out and "note a" not in out
+
+
+def test_voice_notes_wait_for_a_transcript_and_pictures_are_listed_as_files(tmp_path, capsys):
+    (tmp_path / "media").mkdir()
+    for name in ("v.ogg", "p.jpeg"):
+        (tmp_path / "media" / name).write_bytes(b"x")
+    msgs = [{"id": "v", "ts": 1, "text": "[audio]"}, {"id": "p", "ts": 2, "text": "[image]"}]
+    assert [m["id"] for m, _ in wa_inbox.voice_notes(msgs, tmp_path)] == ["v"]
+
+    (tmp_path / "voice-v.txt").write_text("an idea")
+    assert not list(wa_inbox.voice_notes(msgs, tmp_path))
+    wa_inbox.report(msgs, tmp_path)
+    out = capsys.readouterr().out
+    assert "voice note: an idea" in out and "p.jpeg" in out
+
+
+def test_digest_covers_one_week_and_names_the_latest_best_idea():
+    rows = [{"ts": 0, "note": "old", "best": True}, {"ts": 900_000, "note": "new", "best": True}, {"ts": 900_001, "note": "other", "best": False}]
+    text = wa_digest.digest(map(json.dumps, rows), 900_002)
+    assert "2 saved" in text and "old" not in text and text.endswith("Make next: new")
+    assert wa_digest.digest([], 900_002) == ""
