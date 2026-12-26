@@ -38,7 +38,7 @@ You cannot send to any chat except the one the owner talks to you in; the bridge
 
     python "{SKILL_DIR}/wa_draft.py" "<chat>" "<message text>"
 
-The bridge posts the draft with a code in the owner's chat. It is sent only when the owner types `send <code>` themselves, within 30 minutes. Tell the owner the code. Only chats in `WHATSAPP_SEND_CHATS` can get drafts; if refused, say which chats are allowed is the owner's setting.
+The bridge posts the draft with a code in the owner's chat. It is sent only when the owner types `send <code>` themselves, within 30 minutes. Tell the owner the code. You do not see that approval; the bridge adds a `[Draft status ...]` note to the owner's next message saying whether each draft was sent, expired or failed. Trust that note over what you said earlier, and never list a draft as still pending on your own. Only chats in `WHATSAPP_SEND_CHATS` can get drafts; if refused, say which chats are allowed is the owner's setting.
 Draft only when the owner asks you to reply somewhere, and use their wording when they give it.
 
 ## Processing the inbox (shared reels and links)

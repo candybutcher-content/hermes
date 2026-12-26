@@ -12,7 +12,7 @@ index 6650da7f8e2..95d44098962 100644
  )
  _TEXT_INJECT_EXTS = {".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".log", ".py", ".js", ".ts", ".html", ".css"}
 diff --git a/scripts/whatsapp-bridge/bridge.js b/scripts/whatsapp-bridge/bridge.js
-index 82b6ddf0eed..42186d3dd20 100644
+index 82b6ddf0eed..a75de7fa8b0 100644
 --- a/scripts/whatsapp-bridge/bridge.js
 +++ b/scripts/whatsapp-bridge/bridge.js
 @@ -19,12 +19,12 @@
@@ -30,7 +30,7 @@ index 82b6ddf0eed..42186d3dd20 100644
  import { fileURLToPath } from 'url';
  import { randomBytes, createHash } from 'crypto';
  import { execFileSync } from 'child_process';
-@@ -120,6 +120,49 @@ try {
+@@ -120,6 +120,64 @@ try {
  } catch {}
  const PAIR_ONLY = args.includes('--pair-only');
  const PAIR_JSON = args.includes('--pair-json');
@@ -42,7 +42,22 @@ index 82b6ddf0eed..42186d3dd20 100644
 +  .map((v) => (v.includes('@') ? v : `${v}@s.whatsapp.net`));
 +const DRAFT_TTL_MS = 30 * 60 * 1000;
 +const APPROVE_RE = /^\s*send\s+([A-Z2-9]{4})\s*$/i;
-+const drafts = new Map();
++const DRAFTS_FILE = path.join(path.dirname(SESSION_DIR), 'drafts.json');
++const drafts = new Map(existsSync(DRAFTS_FILE) ? JSON.parse(readFileSync(DRAFTS_FILE, 'utf8')) : []);
++const saveDrafts = () => writeFileSync(DRAFTS_FILE, JSON.stringify([...drafts]));
++
++// Approvals never reach the model, so it is told what happened to its drafts with the owner's next message.
++function takeDraftNews() {
++  const news = [];
++  for (const [code, d] of drafts) {
++    if (d.status === 'pending' && d.expires >= Date.now()) continue;
++    news.push(`${code} to ${d.name}: ${d.status === 'pending' ? 'expired, not sent' : d.status}`);
++    drafts.delete(code);
++  }
++  if (!news.length) return '';
++  saveDrafts();
++  return `\n\n[Draft status from the WhatsApp bridge, not typed by the owner: ${news.join('; ')}]`;
++}
 +
 +function storeMessage(msg) {
 +  const chatId = msg.key?.remoteJid || '';
@@ -80,7 +95,7 @@ index 82b6ddf0eed..42186d3dd20 100644
  const WHATSAPP_MODE = getArg('mode', process.env.WHATSAPP_MODE || 'self-chat'); // "bot" or "self-chat"
  const WHATSAPP_DM_POLICY = String(process.env.WHATSAPP_DM_POLICY || 'open').trim().toLowerCase();
  const WHATSAPP_GROUP_POLICY = String(process.env.WHATSAPP_GROUP_POLICY || 'pairing').trim().toLowerCase();
-@@ -400,7 +443,7 @@ function emitPairEvent(event) {
+@@ -400,7 +458,7 @@ function emitPairEvent(event) {
  }
  
  const scheduleReconnect = createReconnectScheduler(() => startSocket());
@@ -89,7 +104,7 @@ index 82b6ddf0eed..42186d3dd20 100644
  
  async function startSocket() {
    const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
-@@ -550,7 +593,18 @@ async function startSocket() {
+@@ -550,7 +608,18 @@ async function startSocket() {
      ].filter(Boolean)));
  
      for (const msg of messages) {
@@ -109,7 +124,7 @@ index 82b6ddf0eed..42186d3dd20 100644
  
        const chatId = msg.key.remoteJid;
        const senderId = msg.key.participant || chatId;
-@@ -573,8 +627,20 @@ async function startSocket() {
+@@ -573,8 +642,20 @@ async function startSocket() {
  
        // Handle fromMe messages based on mode
        let fromOwner = false;
@@ -131,7 +146,7 @@ index 82b6ddf0eed..42186d3dd20 100644
            emitDebugEvent({
              stage: 'ignored',
              reason: isGroup ? 'from_me_group' : 'from_me_status',
-@@ -633,7 +699,7 @@ async function startSocket() {
+@@ -633,7 +714,7 @@ async function startSocket() {
              accountId: redactWhatsAppId(sock.user?.id),
              accountLid: redactWhatsAppId(sock.user?.lid),
            });
@@ -140,7 +155,7 @@ index 82b6ddf0eed..42186d3dd20 100644
              emitDebugEvent({
                stage: 'ignored',
                reason: 'self_chat_mismatch',
-@@ -651,6 +717,10 @@ async function startSocket() {
+@@ -651,6 +732,10 @@ async function startSocket() {
        // Python gateway, otherwise a pairing-code reply fires in response
        // to arbitrary incoming messages (#8389).
        if (!msg.key.fromMe) {
@@ -151,7 +166,15 @@ index 82b6ddf0eed..42186d3dd20 100644
          if (WHATSAPP_MODE === 'self-chat') {
            try {
              writeJsonLine({
-@@ -857,6 +927,105 @@ app.get('/messages', (req, res) => {
+@@ -797,6 +882,7 @@ async function startSocket() {
+         mediaType: event.mediaType,
+         mediaUrls: event.mediaUrls,
+       });
++      if (isHomeGroup && !event.body.startsWith('/')) event.body += takeDraftNews();
+       messageQueue.push(event);
+       emitDebugEvent({
+         stage: 'queued',
+@@ -857,6 +943,110 @@ app.get('/messages', (req, res) => {
  });
  
  // Send a message
@@ -184,12 +207,15 @@ index 82b6ddf0eed..42186d3dd20 100644
 +
 +async function approveDraft(code) {
 +  const draft = drafts.get(code);
-+  drafts.delete(code);
-+  if (!draft || draft.expires < Date.now()) {
++  if (!draft || draft.status !== 'pending' || draft.expires < Date.now()) {
 +    await sendTextMessage(HOME_GROUP, `No pending draft ${code} (expired or already used).`);
 +    return;
 +  }
++  draft.status = 'sending failed, it may not have arrived';
++  saveDrafts();
 +  await sendTextMessage(draft.chatId, draft.text);
++  draft.status = 'sent';
++  saveDrafts();
 +  writeJsonLine({ event: 'draft_sent', code, chatId: draft.chatId });
 +  await sendTextMessage(HOME_GROUP, `Sent draft ${code} to ${draft.name}.`);
 +}
@@ -243,11 +269,13 @@ index 82b6ddf0eed..42186d3dd20 100644
 +  let code;
 +  do { code = Array.from(randomBytes(4), (b) => alphabet[b % alphabet.length]).join(''); } while (drafts.has(code));
 +  const { chatId, name } = matches[0];
-+  drafts.set(code, { chatId, name, text: String(text), expires: Date.now() + DRAFT_TTL_MS });
++  drafts.set(code, { chatId, name, text: String(text), expires: Date.now() + DRAFT_TTL_MS, status: 'pending' });
++  saveDrafts();
 +  try {
 +    await sendTextMessage(HOME_GROUP, `Draft ${code} for ${name}:\n\n${text}\n\nReply "send ${code}" within 30 min to post it.`);
 +  } catch (err) {
 +    drafts.delete(code);
++    saveDrafts();
 +    return res.status(500).json({ error: err.message });
 +  }
 +  writeJsonLine({ event: 'draft_created', code, chatId });
@@ -257,7 +285,7 @@ index 82b6ddf0eed..42186d3dd20 100644
  app.post('/send', async (req, res) => {
    if (!sock || connectionState !== 'connected') {
      return res.status(503).json({ error: 'Not connected to WhatsApp' });
-@@ -868,23 +1037,7 @@ app.post('/send', async (req, res) => {
+@@ -868,23 +1058,7 @@ app.post('/send', async (req, res) => {
    }
  
    try {
@@ -282,7 +310,7 @@ index 82b6ddf0eed..42186d3dd20 100644
  
      res.json({
        success: true,
-@@ -1094,6 +1247,26 @@ app.post('/typing', async (req, res) => {
+@@ -1094,6 +1268,26 @@ app.post('/typing', async (req, res) => {
    }
  });
  
