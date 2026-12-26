@@ -3,9 +3,12 @@
 # dependencies = ["yt-dlp", "faster-whisper", "av<19"]
 # ///
 import argparse
+import json
 import re
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -20,6 +23,43 @@ def pending(msgs, out):
             name = f"{datetime.fromtimestamp(m['ts']):%Y%m%d}-{m['id']}-{i}.md"
             if not (out / name).exists():
                 yield name, m, url
+
+
+def done_ids(out):
+    f = out / "done.txt"
+    return set(f.read_text(encoding="utf-8").split()) if f.exists() else set()
+
+
+def mark_done(msgs, ids, out):
+    known = {m["id"]: m for m in msgs}
+    missing = [i for i in ids if i not in known]
+    if missing:
+        print(f"Not in the inbox: {', '.join(missing)}. Nothing marked.")
+        return 1
+    done = done_ids(out)
+    out.mkdir(parents=True, exist_ok=True)
+    for i in ids:
+        if i not in done:
+            with (out / "done.txt").open("a", encoding="utf-8") as f:
+                f.write(i + "\n")
+        body = {k: known[i][k] for k in ("chatId", "id", "sender")}
+        req = urllib.request.Request(f"{wa_read.BRIDGE}/react", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=30).close()
+            print(f"done {i}, ticked in WhatsApp")
+        except urllib.error.HTTPError as e:
+            print(f"done {i}, but no tick: {e.read().decode(errors='replace')}")
+        except OSError as e:
+            print(f"done {i}, but no tick: {e}")
+    return 0
+
+
+def report(msgs, out):
+    for m in msgs:
+        print(f"\n{m['id']} | {datetime.fromtimestamp(m['ts']):%Y-%m-%d %H:%M}\n  {m['text']}")
+        for i, _ in enumerate(URL_RE.findall(m["text"])):
+            f = out / f"{datetime.fromtimestamp(m['ts']):%Y%m%d}-{m['id']}-{i}.md"
+            print(f"  link {i}: {f if f.exists() else 'not fetched, open it in the browser'}")
 
 
 def fetch(url, model):
@@ -56,8 +96,26 @@ def render(m, url, info, lang, text):
     ])
 
 
+def fetch_all(todo, out, model_name):
+    from faster_whisper import WhisperModel
+    from yt_dlp.utils import DownloadError
+    model = WhisperModel(model_name, device="cpu", compute_type="int8")
+    out.mkdir(parents=True, exist_ok=True)
+    for name, m, url in todo:
+        try:
+            info, lang, text = fetch(url, model)
+        except DownloadError as e:
+            if "Unsupported URL" not in str(e):
+                print(f"failed {url}: {str(e).splitlines()[0][:160]}")
+                continue
+            info, lang, text = {}, "-", ""
+        (out / name).write_text(render(m, url, info, lang, text), encoding="utf-8")
+        print(f"saved {name}: {info.get('title') or url}")
+
+
 def main(argv=None):
-    p = argparse.ArgumentParser(description="Fetch and transcribe links shared to the WhatsApp inbox group.")
+    p = argparse.ArgumentParser(description="Fetch links shared to the WhatsApp inbox group and list every message not marked done.")
+    p.add_argument("--done", nargs="+", metavar="ID", help="mark messages as handled and tick them in WhatsApp")
     p.add_argument("--chat", default="inbox", help="inbox group name, substring is enough")
     p.add_argument("--store", type=Path, default=wa_read.HERMES / "store")
     p.add_argument("--session", type=Path, default=wa_read.HERMES / "session")
@@ -70,27 +128,20 @@ def main(argv=None):
     if len(hits) != 1:
         print(f"{len(hits)} saved chats match {a.chat!r}. Add the inbox group to the read list on the control page.")
         return 1
-    todo = list(pending(wa_read.load(a.store / f"{hits[0][0]}.jsonl"), a.out))
-    if not todo:
-        print(f"Inbox: nothing new. Saved items are in {a.out}")
+    msgs = wa_read.load(a.store / f"{hits[0][0]}.jsonl")
+    if a.done:
+        return mark_done(msgs, a.done, a.out)
+    finished = done_ids(a.out)
+    msgs = [m for m in msgs if m["id"] not in finished]
+    if not msgs:
+        print("Inbox: nothing new.")
         return 0
-
-    from faster_whisper import WhisperModel
-    from yt_dlp.utils import DownloadError
-    model = WhisperModel(a.model, device="cpu", compute_type="int8")
-    a.out.mkdir(parents=True, exist_ok=True)
-    for name, m, url in todo[:a.limit]:
-        try:
-            info, lang, text = fetch(url, model)
-        except DownloadError as e:
-            if "Unsupported URL" not in str(e):
-                print(f"failed {url}: {str(e).splitlines()[0]}")
-                continue
-            info, lang, text = {}, "-", ""
-        (a.out / name).write_text(render(m, url, info, lang, text), encoding="utf-8")
-        print(f"saved {name}: {info.get('title') or url}")
+    todo = list(pending(msgs, a.out))
+    if todo:
+        fetch_all(todo[:a.limit], a.out, a.model)
+    report(msgs, a.out)
     left = len(todo) - min(len(todo), a.limit)
-    print(f"{left} left. Run again to continue." if left else f"Done. Saved items are in {a.out}")
+    print(f"\n{left} links left. Run again to continue." if left else "\nDone.")
     return 0
 
 

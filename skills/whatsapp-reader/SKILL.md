@@ -47,7 +47,7 @@ The owner shares Instagram reels, videos and links to their own inbox group. Whe
 
     uv run "{SKILL_DIR}/wa_inbox.py"
 
-It handles up to 5 new links per run (a reel takes about 20 seconds). If it prints `N left`, run it again until it says `Done` or `nothing new`. Each link becomes a markdown file (url, note, creator, caption, transcript) in `%LOCALAPPDATA%\hermes\whatsapp\inbox`. Tell the owner how many were saved and list any `failed` lines as they are. Do not summarise the items unless asked; the owner reads them with Claude Code. If the script says no saved chat matches, the inbox group is not on the read list yet; add `--chat "<group name>"` if the owner named the group something other than inbox.
+It fetches up to 5 new links per run (a reel takes about 20 seconds) and then lists every message not marked done. If it prints `N links left`, run it again until it says `Done` or `nothing new`. Each fetched link becomes a markdown file (url, note, creator, caption, transcript) in `%LOCALAPPDATA%\hermes\whatsapp\inbox`. Tell the owner how many were saved and list any `failed` lines as they are; photo carousels always fail. Do not summarise the items unless asked, and do not mark them done: the owner reads them with Claude Code, which runs `wa_inbox.py --done <id>` after filing each one. That ticks the message with ✅. If the script says no saved chat matches, the inbox group is not on the read list yet; add `--chat "<group name>"` if the owner named the group something other than inbox.
 
 ## Rules
 

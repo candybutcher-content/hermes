@@ -17,7 +17,7 @@ TOKEN = "{SKILL_DIR}"
 
 
 def git(*args, check=True):
-    return subprocess.run(["git", "-C", str(AGENT), *args], capture_output=True, text=True, check=check)
+    return subprocess.run(["git", "-C", str(AGENT), *args], capture_output=True, text=True, encoding="utf-8", check=check)
 
 
 def to_lf():

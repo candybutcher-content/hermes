@@ -1,4 +1,18 @@
+diff --git a/plugins/platforms/whatsapp/adapter.py b/plugins/platforms/whatsapp/adapter.py
+index 6650da7f8e2..95d44098962 100644
+--- a/plugins/platforms/whatsapp/adapter.py
++++ b/plugins/platforms/whatsapp/adapter.py
+@@ -387,7 +387,7 @@ _BRIDGE_PASSTHROUGH_ENV = (
+     "WHATSAPP_ALLOWED_USERS", "WHATSAPP_ALLOW_FROM", "WHATSAPP_DM_POLICY", "WHATSAPP_GROUP_POLICY",
+     "WHATSAPP_GROUP_ALLOWED_USERS", "WHATSAPP_GROUP_ALLOW_FROM", "WHATSAPP_REQUIRE_MENTION",
+     "WHATSAPP_MENTION_PATTERNS", "WHATSAPP_FREE_RESPONSE_CHATS", "WHATSAPP_DEBUG",
+-    "WHATSAPP_FORWARD_OWNER_MESSAGES", "WHATSAPP_MAX_MESSAGE_LENGTH",
++    "WHATSAPP_FORWARD_OWNER_MESSAGES", "WHATSAPP_OWNER_ONLY", "WHATSAPP_HOME_GROUP", "WHATSAPP_READ_CHATS", "WHATSAPP_SEND_CHATS", "WHATSAPP_MAX_MESSAGE_LENGTH",
+     "WHATSAPP_CHUNK_DELAY_MS", "WHATSAPP_SEND_TIMEOUT_MS",
+ )
+ _TEXT_INJECT_EXTS = {".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".log", ".py", ".js", ".ts", ".html", ".css"}
 diff --git a/scripts/whatsapp-bridge/bridge.js b/scripts/whatsapp-bridge/bridge.js
+index 82b6ddf0eed..100c98882d1 100644
 --- a/scripts/whatsapp-bridge/bridge.js
 +++ b/scripts/whatsapp-bridge/bridge.js
 @@ -19,12 +19,12 @@
@@ -16,7 +30,7 @@ diff --git a/scripts/whatsapp-bridge/bridge.js b/scripts/whatsapp-bridge/bridge.
  import { fileURLToPath } from 'url';
  import { randomBytes, createHash } from 'crypto';
  import { execFileSync } from 'child_process';
-@@ -120,6 +120,33 @@
+@@ -120,6 +120,33 @@ try {
  } catch {}
  const PAIR_ONLY = args.includes('--pair-only');
  const PAIR_JSON = args.includes('--pair-json');
@@ -50,7 +64,7 @@ diff --git a/scripts/whatsapp-bridge/bridge.js b/scripts/whatsapp-bridge/bridge.
  const WHATSAPP_MODE = getArg('mode', process.env.WHATSAPP_MODE || 'self-chat'); // "bot" or "self-chat"
  const WHATSAPP_DM_POLICY = String(process.env.WHATSAPP_DM_POLICY || 'open').trim().toLowerCase();
  const WHATSAPP_GROUP_POLICY = String(process.env.WHATSAPP_GROUP_POLICY || 'pairing').trim().toLowerCase();
-@@ -400,7 +427,7 @@
+@@ -400,7 +427,7 @@ function emitPairEvent(event) {
  }
  
  const scheduleReconnect = createReconnectScheduler(() => startSocket());
@@ -59,7 +73,7 @@ diff --git a/scripts/whatsapp-bridge/bridge.js b/scripts/whatsapp-bridge/bridge.
  
  async function startSocket() {
    const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
-@@ -550,7 +577,17 @@
+@@ -550,7 +577,17 @@ async function startSocket() {
      ].filter(Boolean)));
  
      for (const msg of messages) {
@@ -78,7 +92,7 @@ diff --git a/scripts/whatsapp-bridge/bridge.js b/scripts/whatsapp-bridge/bridge.
  
        const chatId = msg.key.remoteJid;
        const senderId = msg.key.participant || chatId;
-@@ -573,8 +610,20 @@
+@@ -573,8 +610,20 @@ async function startSocket() {
  
        // Handle fromMe messages based on mode
        let fromOwner = false;
@@ -100,7 +114,7 @@ diff --git a/scripts/whatsapp-bridge/bridge.js b/scripts/whatsapp-bridge/bridge.
            emitDebugEvent({
              stage: 'ignored',
              reason: isGroup ? 'from_me_group' : 'from_me_status',
-@@ -633,7 +682,7 @@
+@@ -633,7 +682,7 @@ async function startSocket() {
              accountId: redactWhatsAppId(sock.user?.id),
              accountLid: redactWhatsAppId(sock.user?.lid),
            });
@@ -109,7 +123,7 @@ diff --git a/scripts/whatsapp-bridge/bridge.js b/scripts/whatsapp-bridge/bridge.
              emitDebugEvent({
                stage: 'ignored',
                reason: 'self_chat_mismatch',
-@@ -651,6 +700,10 @@
+@@ -651,6 +700,10 @@ async function startSocket() {
        // Python gateway, otherwise a pairing-code reply fires in response
        // to arbitrary incoming messages (#8389).
        if (!msg.key.fromMe) {
@@ -120,7 +134,7 @@ diff --git a/scripts/whatsapp-bridge/bridge.js b/scripts/whatsapp-bridge/bridge.
          if (WHATSAPP_MODE === 'self-chat') {
            try {
              writeJsonLine({
-@@ -857,6 +910,105 @@
+@@ -857,6 +910,105 @@ app.get('/messages', (req, res) => {
  });
  
  // Send a message
@@ -226,7 +240,7 @@ diff --git a/scripts/whatsapp-bridge/bridge.js b/scripts/whatsapp-bridge/bridge.
  app.post('/send', async (req, res) => {
    if (!sock || connectionState !== 'connected') {
      return res.status(503).json({ error: 'Not connected to WhatsApp' });
-@@ -868,23 +1020,7 @@
+@@ -868,23 +1020,7 @@ app.post('/send', async (req, res) => {
    }
  
    try {
@@ -251,15 +265,30 @@ diff --git a/scripts/whatsapp-bridge/bridge.js b/scripts/whatsapp-bridge/bridge.
  
      res.json({
        success: true,
-diff --git a/plugins/platforms/whatsapp/adapter.py b/plugins/platforms/whatsapp/adapter.py
---- a/plugins/platforms/whatsapp/adapter.py
-+++ b/plugins/platforms/whatsapp/adapter.py
-@@ -387,7 +387,7 @@
-     "WHATSAPP_ALLOWED_USERS", "WHATSAPP_ALLOW_FROM", "WHATSAPP_DM_POLICY", "WHATSAPP_GROUP_POLICY",
-     "WHATSAPP_GROUP_ALLOWED_USERS", "WHATSAPP_GROUP_ALLOW_FROM", "WHATSAPP_REQUIRE_MENTION",
-     "WHATSAPP_MENTION_PATTERNS", "WHATSAPP_FREE_RESPONSE_CHATS", "WHATSAPP_DEBUG",
--    "WHATSAPP_FORWARD_OWNER_MESSAGES", "WHATSAPP_MAX_MESSAGE_LENGTH",
-+    "WHATSAPP_FORWARD_OWNER_MESSAGES", "WHATSAPP_OWNER_ONLY", "WHATSAPP_HOME_GROUP", "WHATSAPP_READ_CHATS", "WHATSAPP_SEND_CHATS", "WHATSAPP_MAX_MESSAGE_LENGTH",
-     "WHATSAPP_CHUNK_DELAY_MS", "WHATSAPP_SEND_TIMEOUT_MS",
- )
- _TEXT_INJECT_EXTS = {".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".log", ".py", ".js", ".ts", ".html", ".css"}
+@@ -1094,6 +1230,26 @@ app.post('/typing', async (req, res) => {
+   }
+ });
+ 
++// Ticks the owner's own message in a read-list group that has no other members, so nobody else can see it.
++app.post('/react', async (req, res) => {
++  if (!sock || connectionState !== 'connected') {
++    return res.status(503).json({ error: 'Not connected to WhatsApp' });
++  }
++  const { chatId, id, sender } = req.body || {};
++  if (!chatId || !id || !sender) return res.status(400).json({ error: 'chatId, id and sender are required' });
++  if (!String(chatId).endsWith('@g.us') || !matchesAllowedUser(chatId, READ_CHATS, SESSION_DIR)) {
++    return res.status(403).json({ error: 'reactions are only for groups in WHATSAPP_READ_CHATS' });
++  }
++  try {
++    const { participants } = await sock.groupMetadata(chatId);
++    if (participants.length !== 1) return res.status(403).json({ error: 'the group has other members' });
++    await sendWithTimeout(chatId, { react: { text: '✅', key: { remoteJid: chatId, id, fromMe: true, participant: sender } } });
++    res.json({ success: true });
++  } catch (err) {
++    res.status(500).json({ error: err.message });
++  }
++});
++
+ // Mark an inbound message as read only after the Python adapter has accepted
+ // it through the authoritative DM/group/mention intake policy.
+ app.post('/read', async (req, res) => {
