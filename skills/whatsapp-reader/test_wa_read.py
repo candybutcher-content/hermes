@@ -1,3 +1,4 @@
+import io
 import json
 import tempfile
 from pathlib import Path
@@ -27,3 +28,27 @@ def test_read_dedupes_sorts_and_finds_by_name_and_phone(capsys):
         assert capsys.readouterr().out.splitlines()[1].endswith("Rahul: second")
 
         assert wa_read.main(["--store", str(store), "--session", str(session), "read", "nobody"]) == 1
+
+
+def replies(monkeypatch, *items):
+    items = list(items)
+
+    def urlopen(*args, **kwargs):
+        item = items.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return io.BytesIO(json.dumps({"name": item}).encode())
+
+    monkeypatch.setattr(wa_read.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(wa_read.time, "sleep", lambda s: None)
+
+
+def test_group_name_survives_a_lost_connection_and_a_reconnect(monkeypatch):
+    replies(monkeypatch, TimeoutError(), "123", "Inbox")
+    assert wa_read.group_name("123@g.us") == "Inbox"
+
+
+def test_group_name_reports_a_failed_lookup(monkeypatch, capsys):
+    replies(monkeypatch, *[OSError()] * 4)
+    assert wa_read.group_name("123@g.us") == ""
+    assert "Could not look up" in capsys.readouterr().err

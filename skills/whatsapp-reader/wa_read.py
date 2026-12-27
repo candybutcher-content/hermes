@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -29,11 +30,19 @@ def phone_for(chat_id, session):
 
 
 def group_name(chat_id):
-    try:
-        with urllib.request.urlopen(f"{BRIDGE}/chat/{chat_id}", timeout=3) as r:
-            return json.load(r).get("name", "")
-    except Exception:
-        return ""
+    for attempt in range(4):
+        if attempt:
+            time.sleep(2)
+        try:
+            with urllib.request.urlopen(f"{BRIDGE}/chat/{chat_id}", timeout=3) as r:
+                name = json.load(r).get("name", "")
+        except (OSError, ValueError):
+            continue
+        # While WhatsApp reconnects, the bridge answers with the bare id instead of the name.
+        if name and name != chat_id.split("@")[0]:
+            return name
+    print(f"Could not look up the name of {chat_id}: the bridge is off or reconnecting. Try again in a minute.", file=sys.stderr)
+    return ""
 
 
 def chat_label(chat_id, msgs):
