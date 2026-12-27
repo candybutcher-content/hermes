@@ -2,6 +2,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+import pytest
 import wa_digest
 import wa_inbox
 
@@ -63,3 +64,37 @@ def test_carousel_saves_one_numbered_picture_per_slide_in_order(tmp_path):
     text = wa_inbox.fetch_slides({"id": "X", "entries": [entry, entry]}, tmp_path)
     assert (tmp_path / "slides" / "X-02.jpg").read_bytes() == b"pic"
     assert text.index("X-01.jpg") < text.index("X-02.jpg")
+
+
+@pytest.mark.parametrize("a, b, same", [
+    ("https://www.instagram.com/reel/X_1-a/?igsh=abc", "https://instagram.com/someone/p/X_1-a/?img_index=3", True),
+    ("https://www.instagram.com/reel/X1/", "https://www.instagram.com/reel/x1/", False),
+    ("https://youtu.be/abc?si=1", "https://www.youtube.com/watch?t=5&v=abc", True),
+    ("https://www.threads.com/@a.b/post/T1?xmt=2", "https://threads.net/@a.b/post/T1", True),
+    ("https://github.com/a/b/?utm_source=x", "https://github.com/a/b", True),
+    ("https://news.site/item?id=1", "https://news.site/item?id=2", False),
+])
+def test_post_key_ignores_tracking_but_not_the_post(a, b, same):
+    assert (wa_inbox.post_key(a) == wa_inbox.post_key(b)) is same
+
+
+def test_a_post_shared_again_is_not_fetched_and_shows_the_old_note(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(wa_inbox, "resolve", lambda u: u.replace("/share/zz", "/p/X1/"))
+    monkeypatch.setattr(wa_inbox.wa_read, "find_chat", lambda *a: [("box",)])
+    monkeypatch.setattr(wa_inbox, "fetch_all", lambda todo, *a: fetched.extend(m["id"] for _, m, _ in todo))
+    fetched = []
+    texts = {"old": "https://www.instagram.com/reel/X1/?igsh=1", "again": "https://www.instagram.com/share/zz for my site",
+             "new": "https://www.instagram.com/p/X2/", "twin": "https://www.instagram.com/reel/X2/"}
+    rows = [{"id": i, "ts": 100 + n, "chatId": "box", "sender": "me", "text": t} for n, (i, t) in enumerate(texts.items())]
+    (tmp_path / "box.jsonl").write_text("\n".join(map(json.dumps, rows)))
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "done.txt").write_text("old\n")
+    (out / "notes.jsonl").write_text(json.dumps({"ts": 1, "ids": ["old"], "note": "flower, kept the hook", "best": False}) + "\n")
+
+    wa_inbox.main(["--store", str(tmp_path), "--out", str(out)])
+
+    text = capsys.readouterr().out
+    assert fetched == ["new"]
+    assert "for my site" in text and "already read" in text and "flower, kept the hook" in text
+    assert "same post as new" in text

@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -18,15 +19,55 @@ from pathlib import Path
 import wa_read
 
 URL_RE = re.compile(r"https?://\S+")
+POST_RE = re.compile(r"(instagram)\.com/(?:[\w.]+/)?(?:p|reels?|tv)/([\w-]+)|(threads)\.(?:com|net)/@[\w.]+/post/([\w-]+)"
+                     r"|(youtu)(?:\.be/|be\.com/(?:shorts/|live/|watch\?(?:\S*&)?v=))([\w-]+)")
+SHARE_RE = re.compile(r"(?:instagram|threads)\.(?:com|net)/share/")
+TRACKING = re.compile(r"utm_\w+|fbclid|gclid|igsh|si")
 AUDIO = {".ogg", ".opus", ".mpeg", ".mp3", ".mp4a", ".m4a", ".aac", ".wav"}
 
 
-def pending(msgs, out):
+def link_file(m, i, out):
+    return out / f"{datetime.fromtimestamp(m['ts']):%Y%m%d}-{m['id']}-{i}.md"
+
+
+def resolve(url):
+    if SHARE_RE.search(url):
+        try:
+            with urllib.request.urlopen(url, timeout=10) as r:
+                return r.geturl()
+        except OSError:
+            pass
+    return url
+
+
+def post_key(url):
+    if m := POST_RE.search(url):
+        return ":".join(g for g in m.groups() if g)
+    u = urllib.parse.urlsplit(url)
+    query = [(k, v) for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True) if not TRACKING.fullmatch(k)]
+    return u.netloc.lower().removeprefix("www.") + u.path.rstrip("/") + "?" + urllib.parse.urlencode(query)
+
+
+def repeats(msgs, finished, out):
+    first, found = {}, {}
+    for m in sorted(msgs, key=lambda m: (m["id"] not in finished, m["ts"])):
+        for i, url in enumerate(URL_RE.findall(m["text"])):
+            f = link_file(m, i, out)
+            saved = re.search(r"^- url: (\S+)", f.read_text(encoding="utf-8"), re.M) if f.exists() else None
+            key = post_key(saved[1] if saved else resolve(url))
+            if key not in first:
+                first[key] = m, f
+            elif m["id"] not in finished:
+                found[m["id"], i] = first[key]
+    return found
+
+
+def pending(msgs, out, skip=()):
     for m in msgs:
         for i, url in enumerate(URL_RE.findall(m["text"])):
-            name = f"{datetime.fromtimestamp(m['ts']):%Y%m%d}-{m['id']}-{i}.md"
-            if not (out / name).exists():
-                yield name, m, url
+            f = link_file(m, i, out)
+            if (m["id"], i) not in skip and not f.exists():
+                yield f.name, m, url
 
 
 def media_file(m, out):
@@ -56,7 +97,7 @@ def mark_done(msgs, ids, out, note=None, best=False):
     out.mkdir(parents=True, exist_ok=True)
     if note:
         with (out / "notes.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"ts": time.time(), "note": note, "best": best}, ensure_ascii=False) + "\n")
+            f.write(json.dumps({"ts": time.time(), "ids": ids, "note": note, "best": best}, ensure_ascii=False) + "\n")
     for i in ids:
         if i not in done:
             with (out / "done.txt").open("a", encoding="utf-8") as f:
@@ -73,7 +114,13 @@ def mark_done(msgs, ids, out, note=None, best=False):
     return 0
 
 
-def report(msgs, out):
+def note_for(msg_id, out):
+    f = out / "notes.jsonl"
+    rows = map(json.loads, f.read_text(encoding="utf-8").splitlines()) if f.exists() else []
+    return next((r["note"] for r in rows if msg_id in r.get("ids", [])), "no note")
+
+
+def report(msgs, out, seen=None, finished=()):
     for m in msgs:
         print(f"\n{m['id']} | {datetime.fromtimestamp(m['ts']):%Y-%m-%d %H:%M}\n  {m['text']}")
         voice, media = out / f"voice-{m['id']}.txt", media_file(m, out)
@@ -82,7 +129,14 @@ def report(msgs, out):
         elif media:
             print(f"  file: {media}")
         for i, _ in enumerate(URL_RE.findall(m["text"])):
-            f = out / f"{datetime.fromtimestamp(m['ts']):%Y%m%d}-{m['id']}-{i}.md"
+            if seen and (m["id"], i) in seen:
+                old, f = seen[m["id"], i]
+                if old["id"] in finished:
+                    print(f"  link {i}: already read, shared {datetime.fromtimestamp(old['ts']):%Y-%m-%d}: {note_for(old['id'], out)} | {f if f.exists() else 'no saved file'}")
+                else:
+                    print(f"  link {i}: same post as {old['id']} in this list")
+                continue
+            f = link_file(m, i, out)
             print(f"  link {i}: {f if f.exists() else 'not fetched, open it in the browser'}")
 
 
@@ -157,6 +211,7 @@ def fetch_all(todo, voices, out, model_name):
         text = " ".join(s.text.strip() for s in segments) or "(no speech heard)"
         (out / f"voice-{m['id']}.txt").write_text(text, encoding="utf-8")
     for name, m, url in todo:
+        url = resolve(url)
         try:
             info, lang, text = fetch(url, model, out)
         except DownloadError as e:
@@ -189,15 +244,16 @@ def main(argv=None):
     if a.done:
         return mark_done(msgs, a.done, a.out, a.note, a.best)
     finished = done_ids(a.out)
-    msgs = [m for m in msgs if m["id"] not in finished]
+    everything, msgs = msgs, [m for m in msgs if m["id"] not in finished]
     if not msgs:
         print("Inbox: nothing new.")
         return 0
-    todo = list(pending(msgs, a.out))
+    seen = repeats(everything, finished, a.out)
+    todo = list(pending(msgs, a.out, seen))
     voices = list(voice_notes(msgs, a.out))
     if todo or voices:
         fetch_all(todo[:a.limit], voices, a.out, a.model)
-    report(msgs, a.out)
+    report(msgs, a.out, seen, finished)
     left = len(todo) - min(len(todo), a.limit)
     print(f"\n{left} links left. Run again to continue." if left else "\nDone.")
     return 0
