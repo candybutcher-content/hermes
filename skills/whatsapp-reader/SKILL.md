@@ -1,6 +1,6 @@
 ---
 name: whatsapp-reader
-description: "WhatsApp: read what was said in another chat or group, send/reply/draft a message to another chat or group (by name), or process the owner's inbox group of shared reels and links. Sends only after owner approval."
+description: 'WhatsApp: check my inbox (not email), read or message chats. Use to read or summarise a chat or group, draft a message to one by name, or process the inbox group of shared reels and links. Sends only after owner approval.'
 version: 0.1.0
 author: CandyButcher27
 license: MIT
@@ -43,11 +43,11 @@ Draft only when the owner asks you to reply somewhere, and use their wording whe
 
 ## Processing the inbox (shared reels and links)
 
-The owner shares Instagram reels, videos and links to their own inbox group. When they ask to process, fetch or transcribe their inbox, run:
+The owner shares Instagram reels, videos and links to their own inbox group. When they ask to check, process, fetch or transcribe their inbox ("check my inbox", "anything new in my inbox?"), run this, not `wa_read.py`:
 
     uv run "{SKILL_DIR}/wa_inbox.py"
 
-It fetches up to 5 new links per run (a reel takes about 20 seconds) and then lists every message not marked done. If it prints `N links left`, run it again until it says `Done` or `nothing new`. Each fetched link becomes a markdown file (url, note, creator, caption, transcript) in `%LOCALAPPDATA%\hermes\whatsapp\inbox`. Tell the owner how many were saved and list any `failed` lines as they are. A carousel saves one picture per slide in `inbox\slides`, listed in its markdown file. Do not summarise the items unless asked, and do not mark them done: the owner reads them with Claude Code, which runs `wa_inbox.py --done <id>` after filing each one. That ticks the message with ✅. If the script says no saved chat matches, the inbox group is not on the read list yet; add `--chat "<group name>"` if the owner named the group something other than inbox.
+It fetches up to 5 new links per run (a reel takes about 20 seconds) and then lists every message not marked done. If it prints `N links left`, run it again until it says `Done` or `nothing new`. Each fetched link becomes a markdown file (url, note, creator, caption, transcript) in `%LOCALAPPDATA%\hermes\whatsapp\inbox`. Tell the owner how many were saved and list any `failed` lines as they are. A carousel saves one picture per slide in `inbox\slides`, listed in its markdown file. Do not summarise the items unless asked, and do not mark them done: the owner reads them with Claude Code, which runs `wa_inbox.py --done <id>` after filing each one. That ticks the message with ✅. A link marked `already read` was shared before: tell the owner when, with the note. If the script says it could not look up a name, wait a minute and run it again. If it only says no saved chat matches, the inbox group is not on the read list yet; add `--chat "<group name>"` if the owner named the group something other than inbox.
 
 ## Rules
 
