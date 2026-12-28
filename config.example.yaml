@@ -11,3 +11,7 @@ terminal:
   backend: local
 display:
   tool_progress: off
+quick_commands:
+  inbox:
+    type: exec
+    command: python C:/path/to/content/hermes/claude_inbox.py
