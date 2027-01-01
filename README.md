@@ -21,7 +21,7 @@ Everything that differs from a stock Hermes install lives in this repo:
 | `skills/whatsapp-reader/` | A Hermes skill: `wa_read.py` reads saved chats, `wa_draft.py` creates drafts |
 | `hermes_sync.py` | Applies the patch and skill to your Hermes install, or exports local edits back here |
 | `control.py` | Local control page on http://127.0.0.1:8765 |
-| `claude_inbox.py` | The `/inbox` command: Claude Code reads the Inbox group and the brief comes back on WhatsApp |
+| `claude_inbox.py` | The `/inbox` command: Codex or Claude Code reads the Inbox group and the brief comes back on WhatsApp |
 | `env.example`, `config.example.yaml` | The settings these features need |
 
 What the patch adds to the bridge:
@@ -69,7 +69,7 @@ Open http://127.0.0.1:8765. Each chat has a **Read** and a **Draft** toggle. Cha
 - `what's been happening in <group name> today?` reads the saved chat.
 - `draft a reply in <group name> saying I'll be late` makes a draft and posts its code.
 - `send CODE` (typed by you) sends that draft. Ignore a draft and it expires after 30 minutes.
-- `/inbox` makes Claude Code on the same computer read everything new in your Inbox group, save the useful posts and send you a brief. If Claude is not logged in, or stops at a usage limit, you get that as the answer. Claude gets no shell here and can write only to the idea lists named at the top of `claude_inbox.py`. It needs the `quick_commands` entry from `config.example.yaml`, and this repo inside a folder that has `inbox-other.md` and an `inbox-read` skill.
+- `/inbox` makes Codex on the same computer (or Claude Code, with `READER = "claude"` at the top of `claude_inbox.py`) read everything new in your Inbox group, save the useful posts and send you a brief. If the reader is not logged in, or stops at a usage limit, you get that as the answer. It can write only to the idea lists named at the top of `claude_inbox.py`: Claude gets no shell, and Codex works in a sandbox on a copy, from which only those lists are taken back. Jobs, hackathons, business opportunities and project matches go to `opportunities.xlsx` through `wa_tracker.py`. It needs the `quick_commands` entry from `config.example.yaml`, and this repo inside a folder that has `inbox-other.md` and an `inbox-read` skill.
 - After adding or changing a skill, type `/new` so the next conversation loads it.
 
 ## After a Hermes update
@@ -96,7 +96,7 @@ Restarting the gateway does not always restart the bridge: a new gateway can att
 ## Tests
 
 ```
-uvx pytest
+uvx --with openpyxl pytest
 ```
 
 ## Limits

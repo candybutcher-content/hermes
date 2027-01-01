@@ -1,4 +1,5 @@
 import json
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -71,11 +72,66 @@ def test_carousel_saves_one_numbered_picture_per_slide_in_order(tmp_path):
     ("https://www.instagram.com/reel/X1/", "https://www.instagram.com/reel/x1/", False),
     ("https://youtu.be/abc?si=1", "https://www.youtube.com/watch?t=5&v=abc", True),
     ("https://www.threads.com/@a.b/post/T1?xmt=2", "https://threads.net/@a.b/post/T1", True),
+    ("https://x.com/a/status/12?s=20&t=zz", "https://twitter.com/a/status/12", True),
+    ("https://x.com/a/status/12", "https://x.com/a/status/13", False),
+    ("https://www.linkedin.com/posts/a_text-share-77-AbC?utm_source=x&rcm=1", "https://www.linkedin.com/posts/a_text-share-77-AbC", True),
     ("https://github.com/a/b/?utm_source=x", "https://github.com/a/b", True),
     ("https://news.site/item?id=1", "https://news.site/item?id=2", False),
 ])
 def test_post_key_ignores_tracking_but_not_the_post(a, b, same):
     assert (wa_inbox.post_key(a) == wa_inbox.post_key(b)) is same
+
+
+def test_another_post_about_the_same_thing_is_pointed_out(tmp_path):
+    tips = "Boris Cherny shares twelve tips: run agents in the cloud, verify work, weekly routines, dead code, flaky tests, permissions"
+    texts = {"old": tips, "again": "Twelve tips from Boris Cherny. Verify the work, run agents in the cloud, weekly routines clean dead code",
+             "cake": "Chocolate cake needs butter, sugar, flour, eggs, cocoa, baking powder, vanilla, patience",
+             "filed": "Domyn research intern, remote India, knowledge graphs, agents, finance, monthly stipend"}
+    msgs = [{"id": i, "ts": n, "text": x} for n, (i, x) in enumerate(texts.items())]
+    (tmp_path / "inbox-other.md").write_text("# List\n\n- **Domyn**: research intern, remote India, monthly stipend, finance agents, knowledge graphs\n")
+
+    near = wa_inbox.alike(msgs, tmp_path, tmp_path, {"old"})
+
+    assert ["shared 1970" in where for _, where in near["again"]] == [True]
+    assert near["cake"] == []
+    assert "inbox-other.md" in near["filed"][0][1]
+
+
+def test_the_text_inside_pictures_is_read_once_and_compared(tmp_path, monkeypatch):
+    calls = []
+
+    class Engine:
+        def __init__(self, params):
+            pass
+
+        def __call__(self, path):
+            calls.append(path)
+            return type("R", (), {"txts": ("whisper ffmpeg threejs hyperframes", "motionclone ghost editor remotion shorts")})
+    monkeypatch.setitem(sys.modules, "rapidocr", type("M", (), {"RapidOCR": Engine}))
+    (tmp_path / "slides").mkdir()
+    msgs = [{"id": i, "ts": 100, "text": "https://www.instagram.com/p/" + i} for i in ("one", "two")] + [
+        {"id": "x", "ts": 100, "text": "Chocolate cake needs butter sugar flour eggs cocoa baking powder vanilla"}]
+    for m in msgs[:2]:
+        (tmp_path / "slides" / f"{m['id']}-01.jpg").write_bytes(b"x")
+        wa_inbox.link_file(m, 0, tmp_path).write_text(f"# t\n## Caption\n\n-\n## Transcript\n\nC:\\in\\slides\\{m['id']}-01.jpg", encoding="utf-8")
+
+    wa_inbox.read_pictures(msgs, tmp_path)
+    wa_inbox.read_pictures(msgs, tmp_path)
+
+    assert len(calls) == 2
+    assert wa_inbox.alike(msgs, tmp_path, tmp_path, {"one"})["two"]
+
+
+def test_a_message_is_not_marked_done_before_its_link_is_stored(tmp_path, capsys):
+    msgs = [{"id": "a", "ts": 100, "text": "https://www.instagram.com/reel/X9/?igsh=1 and https://site.org/job/?id=4&utm_source=x"}]
+    lists = tmp_path / "inbox-other.md"
+    lists.write_text("- **Reel**: good. instagram.com/p/X9.", encoding="utf-8")
+    out = tmp_path / "out"
+    assert wa_inbox.mark_done(msgs, ["a"], out, content=tmp_path) == 1
+    text = capsys.readouterr().out
+    assert "site.org" in text and "X9" not in text and not wa_inbox.done_ids(out)
+    lists.write_text("- A hook line [X9], site.org/job?id=4", encoding="utf-8")
+    assert wa_inbox.not_stored(msgs[0], out, tmp_path) == []
 
 
 def test_a_post_shared_again_is_not_fetched_and_shows_the_old_note(tmp_path, monkeypatch, capsys):
