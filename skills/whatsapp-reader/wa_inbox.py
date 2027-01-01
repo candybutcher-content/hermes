@@ -5,6 +5,8 @@
 import argparse
 import json
 import math
+import os
+from contextlib import closing
 import re
 import sys
 import subprocess
@@ -20,6 +22,8 @@ from pathlib import Path
 
 import wa_read
 import wa_tracker
+import wa_library
+import wa_extract
 
 URL_RE = re.compile(r"https?://\S+")
 POST_RE = re.compile(r"(instagram)\.com/(?:[\w.]+/)?(?:p|reels?|tv)/([\w-]+)|(threads)\.(?:com|net)/@[\w.]+/post/([\w-]+)"
@@ -46,7 +50,7 @@ def link_file(m, i, out):
 
 
 def resolve(url):
-    if SHARE_RE.search(url):
+    if urllib.parse.urlsplit(url).hostname in {"instagram.com", "www.instagram.com", "threads.net", "www.threads.net"} and SHARE_RE.search(url):
         try:
             with urllib.request.urlopen(url, timeout=10) as r:
                 return r.geturl()
@@ -188,13 +192,23 @@ def not_stored(m, out, content):
     return lost
 
 
-def mark_done(msgs, ids, out, note=None, best=False, content=None):
+def mark_done(msgs, ids, out, note=None, best=False, content=None, review=None):
     known = {m["id"]: m for m in msgs}
     missing = [i for i in ids if i not in known]
     if missing:
         print(f"Not in the inbox: {', '.join(missing)}. Nothing marked.")
         return 1
     lost = [f"{i}: {url}" for i in ids if content for url in not_stored(known[i], out, content)]
+    if review and content:
+        folder = content / "inbox-library"
+        with closing(wa_library.connect(folder)) as db:
+            if review.get("verdict") == "repeat":
+                if all(known_source(db, s) for i in ids for s in wa_library.sources(known[i], out)):
+                    lost = []
+            if not lost:
+                for i in ids:
+                    wa_library.save(db, known[i], out, review)
+                wa_library.export(db, folder)
     if lost:
         print("NOT marked, because these links are in no list and no workbook row. Write the link into the entry, or into "
               "inbox-skipped.md with the reason:\n" + "\n".join(lost))
@@ -282,7 +296,7 @@ def fetch(url, model, out):
         with yt_dlp.YoutubeDL(opts) as y:
             info = y.extract_info(url, download=True)
             path = y.prepare_filename(info)
-        segments, meta = model.transcribe(path, vad_filter=True)
+        segments, meta = model().transcribe(path, vad_filter=True)
         text = " ".join(s.text.strip() for s in segments)
     return info, meta.language, text
 
@@ -309,24 +323,64 @@ def render(m, url, info, lang, text):
     ])
 
 
+def known_source(db, source):
+    key, _, _, digest = source
+    return db.execute("""SELECT source FROM ideas WHERE verdict != 'unclassified'
+                       AND (source=? OR (digest=? AND digest!='')) LIMIT 1""", (key, digest)).fetchone()
+
+
+def split_batch(msgs, out, db):
+    """Only collapse a bare single URL. Preserve user annotations and mixed messages."""
+    fresh, copies, first = [], {}, {}
+    for m in msgs:
+        if not URL_RE.fullmatch(m["text"].strip()) or media_file(m, out):
+            fresh.append(m)
+            continue
+        source = next(wa_library.sources(m, out))
+        key, _, _, digest = source
+        if known_source(db, source):
+            copies[m["id"]] = None
+        elif key in first or digest and digest in first:
+            copies[m["id"]] = first.get(key) or first[digest]
+        else:
+            first[key] = m["id"]
+            if digest:
+                first[digest] = m["id"]
+            fresh.append(m)
+    return fresh, copies
+
+
 def fetch_all(todo, voices, out, model_name):
-    from faster_whisper import WhisperModel
+    from functools import lru_cache
     from yt_dlp.utils import DownloadError
-    model = WhisperModel(model_name, device="cpu", compute_type="int8")
+
+    @lru_cache
+    def model():
+        from faster_whisper import WhisperModel
+        return WhisperModel(model_name, device="cpu", compute_type="int8")
     out.mkdir(parents=True, exist_ok=True)
     for m, path in voices:
-        segments, _ = model.transcribe(str(path), vad_filter=True)
+        segments, _ = model().transcribe(str(path), vad_filter=True)
         text = " ".join(s.text.strip() for s in segments) or "(no speech heard)"
         (out / f"voice-{m['id']}.txt").write_text(text, encoding="utf-8")
     for name, m, url in todo:
         url = resolve(url)
         try:
-            info, lang, text = fetch(url, model, out)
+            domain = ".".join((urllib.parse.urlsplit(url).hostname or "").split(".")[-2:])
+            if domain in {"instagram.com", "youtube.com", "youtu.be"}:
+                info, lang, text = fetch(url, model, out)
+            elif text := wa_extract.extract(url):
+                info, lang = {"title": "Public post"}, "-"
+            else:
+                continue
         except DownloadError as e:
             if "Unsupported URL" not in str(e):
                 print(f"failed {url}: {str(e).splitlines()[0][:160]}")
                 continue
             info, lang, text = {}, "-", ""
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            print(f"failed {name}: unavailable media")
+            continue
         except MemoryError:  # A talk of an hour needs more than 1 GiB. It must not stop the other posts.
             print(f"failed {url}: the recording is too long for the memory of this computer")
             continue
@@ -346,17 +400,32 @@ def main(argv=None):
     p.add_argument("--content", type=Path, default=Path(__file__).resolve().parents[3], help="folder that holds inbox-other.md")
     p.add_argument("--limit", type=int, default=5)
     p.add_argument("--model", default="small")
+    p.add_argument("--batch", type=Path)
+    p.add_argument("--review", action="store_true")
     a = p.parse_args(argv)
 
     hits = wa_read.find_chat(a.chat, a.store, a.session)
+    if a.batch or a.review:
+        hits = [h for h in hits if h[2].strip().casefold() == "inbox"]
     if len(hits) != 1:
         print(f"{len(hits)} saved chats match {a.chat!r}. Add the inbox group to the read list on the control page.")
         return 1
     msgs = wa_read.load(a.store / f"{hits[0][0]}.jsonl")
+    if a.batch or a.review:
+        msgs = [m for m in msgs if m.get("fromMe") is True and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", m["id"])]
     if a.done:
-        return mark_done(msgs, a.done, a.out, a.note, a.best, a.content)
+        review = json.load(sys.stdin) if a.review else None
+        return mark_done(msgs, a.done, a.out, a.note, a.best, a.content, review)
     finished = done_ids(a.out)
     everything, msgs = msgs, [m for m in msgs if m["id"] not in finished]
+    if a.batch:
+        if "HERMES_AUTO_IDS" in os.environ:
+            allowed = set(json.loads(os.environ["HERMES_AUTO_IDS"]))
+            msgs = [m for m in msgs if m["id"] in allowed]
+        everything = [m for m in everything if m["id"] in finished] + msgs
+        with closing(wa_library.connect(a.content / "inbox-library")) as db:
+            msgs, copies = split_batch(msgs, a.out, db)
+        a.batch.write_text(json.dumps(copies), encoding="utf-8")
     if not msgs:
         print("Inbox: nothing new.")
         return 0
@@ -365,7 +434,12 @@ def main(argv=None):
     voices = list(voice_notes(msgs, a.out))
     if todo or voices:
         fetch_all(todo[:a.limit], voices, a.out, a.model)
-    read_pictures(everything, a.out)
+    if a.batch:
+        with closing(wa_library.connect(a.content / "inbox-library")) as db:
+            msgs, more = split_batch(msgs, a.out, db)
+        a.batch.write_text(json.dumps({**copies, **more}), encoding="utf-8")
+    else:
+        read_pictures(everything, a.out)
     report(msgs, a.out, seen, finished, alike(everything, a.out, a.content, finished))
     left = len(todo) - min(len(todo), a.limit)
     print(f"\n{left} links left. Run again to continue." if left else "\nDone.")

@@ -2,6 +2,17 @@ import wa_library as lib
 import wa_inbox as inbox
 
 
+def test_split_batch(tmp_path):
+    db = lib.connect(tmp_path)
+    a = {"id": "a", "ts": 100, "text": "https://instagram.com/reel/123"}
+    b = dict(a, id="b", text="https://instagram.com/p/123?igsh=x")
+    c = dict(a, id="c", text=a["text"] + " https://example.com")
+    assert inbox.split_batch([a, b, c], tmp_path, db) == ([a, c], {"b": "a"})
+    lib.save(db, a, tmp_path, dict(note="hook"))
+    assert inbox.split_batch([b, c], tmp_path, db) == ([c], {"b": None})
+    db.close()
+
+
 def test_index(tmp_path):
     db = lib.connect(tmp_path)
     msg = {"id": "A", "ts": 100, "text": "https://www.instagram.com/p/A1/"}

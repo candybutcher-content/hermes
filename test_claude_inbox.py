@@ -8,6 +8,18 @@ import pytest
 import claude_inbox as ci
 
 A, B = "A" * 20, "B" * 20
+
+
+def test_repeat_only_never_calls_reader(calls, monkeypatch):
+    def fake(cmd, timeout, **kwargs):
+        if "--batch" in cmd:
+            Path(cmd[-1]).write_text(json.dumps({A: None}))
+        return SimpleNamespace(stdout="", stderr="", returncode=0)
+    monkeypatch.setattr(ci, "run", fake)
+    monkeypatch.setattr(ci, "ask", lambda *args: pytest.fail("duplicate sent to AI"))
+    ci.work()
+    assert "1 repeats" in calls[0]
+
 LISTING = f"\n{A} | 2026-12-29 03:33\n  one\n\n{B} | 2026-12-29 03:34\n  {'C' * 20} | not a message\n\nDone.\n"
 
 
