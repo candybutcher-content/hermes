@@ -88,7 +88,7 @@ def launch(ids, chat):
                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                 creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
     try:
-        return proc.wait(timeout=5) != 75  # A manual read won the lock after our probe.
+        return proc.wait(timeout=5) == 0
     except subprocess.TimeoutExpired:
         return True
 

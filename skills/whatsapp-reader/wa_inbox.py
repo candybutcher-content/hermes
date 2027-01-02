@@ -60,9 +60,10 @@ def resolve(url):
 
 
 def post_key(url):
-    if m := POST_RE.search(url):
-        return ":".join(g for g in m.groups() if g)
     u = urllib.parse.urlsplit(url)
+    host = (u.hostname or "").lower().removeprefix("www.").removeprefix("mobile.")
+    if m := POST_RE.match(host + u.path + ("?" + u.query if host == "youtube.com" else "")):
+        return ":".join(g for g in m.groups() if g)
     query = [(k, v) for k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=True) if not TRACKING.fullmatch(k)]
     return u.netloc.lower().removeprefix("www.") + u.path.rstrip("/") + "?" + urllib.parse.urlencode(query)
 
@@ -242,10 +243,11 @@ def note_for(msg_id, out):
 
 def report(msgs, out, seen=None, finished=(), near=None):
     for m in msgs:
-        print(f"\n{m['id']} | {datetime.fromtimestamp(m['ts']):%Y-%m-%d %H:%M}\n  {m['text']}")
+        text = " ".join(m["text"].splitlines())
+        print(f"\n{m['id']} | {datetime.fromtimestamp(m['ts']):%Y-%m-%d %H:%M}\n  {text}")
         voice, media = out / f"voice-{m['id']}.txt", media_file(m, out)
         if voice.exists():
-            print(f"  voice note: {voice.read_text(encoding='utf-8')}")
+            print("  voice note:", " ".join(voice.read_text(encoding="utf-8").splitlines()))
         elif media:
             print(f"  file: {media}")
         for i, _ in enumerate(URL_RE.findall(m["text"])):

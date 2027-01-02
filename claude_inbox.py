@@ -292,13 +292,13 @@ def ask(*args):
 
 
 def listed(listing):
-    return re.findall(r"^([A-F0-9]{16,}) \| ", listing, re.M)
+    return re.findall(r"^([A-Za-z0-9_-]{1,128}) \| \d{4}-\d\d-\d\d \d\d:\d\d$", listing, re.M)
 
 
 def second_look(answer, listing):
     """A fresh reader judges the skipped posts again, because a wrong skip is the mistake that nobody sees."""
     skipped = {h["id"] for h in answer["handled"] if h.get("verdict") == "skipped"}
-    blocks = [b for b in re.split(r"\n(?=[A-F0-9]{16,} \| )", listing) if b.split(" | ")[0] in skipped]
+    blocks = [b for b in re.split(r"\n(?=[A-Za-z0-9_-]{1,128} \| )", listing) if b.split(" | ")[0] in skipped]
     if not blocks:
         return
     try:

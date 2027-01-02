@@ -2,6 +2,10 @@ import wa_library as lib
 import wa_inbox as inbox
 
 
+def test_embedded_url_is_not_the_post():
+    assert inbox.post_key("https://example.org/?target=https://x.com/i/status/42") != inbox.post_key("https://x.com/i/status/42")
+
+
 def test_split_batch(tmp_path):
     db = lib.connect(tmp_path)
     a = {"id": "a", "ts": 100, "text": "https://instagram.com/reel/123"}
