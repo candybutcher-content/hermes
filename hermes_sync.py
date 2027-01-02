@@ -50,17 +50,22 @@ def apply():
     if state == "clean":
         git("apply", str(PATCH))
     print("Hermes patch:", "already applied" if state == "applied" else "applied")
-    SKILL_DST.mkdir(parents=True, exist_ok=True)
-    for f in SKILL_SRC.glob("*.py"):
-        shutil.copy2(f, SKILL_DST / f.name)
-    skill = (SKILL_SRC / "SKILL.md").read_text(encoding="utf-8").replace(TOKEN, SKILL_DST.as_posix())
-    (SKILL_DST / "SKILL.md").write_text(skill, encoding="utf-8")
-    print("Skill installed:", SKILL_DST)
+    install_reader()
     env = HERMES / ".env"
     missing = env_keys((ROOT / "env.example").read_text(encoding="utf-8")) - env_keys(env.read_text(encoding="utf-8") if env.exists() else "")
     if missing:
         print("Missing in", env, ":", ", ".join(sorted(missing)))
     print("Restart the WhatsApp bridge to load bridge changes (control page button, or kill the bridge.js node process).")
+    return 0
+
+
+def install_reader():
+    SKILL_DST.mkdir(parents=True, exist_ok=True)
+    for f in SKILL_SRC.glob("*.py"):
+        shutil.copy2(f, SKILL_DST / f.name)
+    skill = (SKILL_SRC / "SKILL.md").read_text(encoding="utf-8").replace(TOKEN, SKILL_DST.as_posix()).replace("{READER_ROOT}", ROOT.as_posix())
+    (SKILL_DST / "SKILL.md").write_text(skill, encoding="utf-8")
+    print("Skill installed:", SKILL_DST)
     return 0
 
 
@@ -71,6 +76,7 @@ def export():
     for f in SKILL_DST.glob("*.py"):
         shutil.copy2(f, SKILL_SRC / f.name)
     skill = (SKILL_DST / "SKILL.md").read_text(encoding="utf-8").replace(SKILL_DST.as_posix(), TOKEN)
+    skill = skill.replace(ROOT.as_posix(), "{READER_ROOT}")
     (SKILL_SRC / "SKILL.md").write_text(skill, encoding="utf-8", newline="\n")
     print("Exported patch and skill from", HERMES)
     return 0
@@ -78,8 +84,10 @@ def export():
 
 def main():
     p = argparse.ArgumentParser(description="Sync this repo's Hermes changes with the local Hermes install.")
-    p.add_argument("command", choices=["apply", "export", "status"])
+    p.add_argument("command", choices=["apply", "export", "status", "reader"])
     a = p.parse_args()
+    if a.command == "reader":
+        return install_reader()
     if a.command == "status":
         to_lf()
         print("Hermes patch:", patch_state())

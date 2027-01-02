@@ -1,6 +1,23 @@
 # hermes
 
-**Version 0.1.0**
+**Personal WhatsApp Inbox**
+
+Forward public posts to a solo group called Inbox. In the home group, type `inbox read` or `/inbox`. Follow [automatic reading setup](docs/automation.md) for processing after five quiet minutes. The computer and gateway must be running. Use `python inbox_watch.py status` to check the timer.
+
+The reader checks canonical URLs before extraction, then fingerprints substantial text. Annotated and mixed messages still get reviewed to preserve extra instructions or new links. Public pages, X embeds and LinkedIn metadata are read without a model. Media may need transcription or slide interpretation. Codex handles relevance, project fit and difficult sources. Inaccessible items stay available for manual retry.
+
+### Search from any project
+
+Run these from the repository or use the absolute script path. Backfill reads local history and needs a connected bridge to identify the group. It never reacts to posts. Search works offline.
+
+```powershell
+uv run skills/whatsapp-reader/wa_library.py --backfill
+uv run skills/whatsapp-reader/wa_library.py --limit 5 "editing transitions"
+```
+
+The private sibling directory `inbox-library` contains a plaintext SQLite index and generated Markdown topic pages. Keep it outside version control. Edit original lists and workbook rows, since exports are regenerated. Backfill adds missing records and retries unknown sources. It does not overwrite existing reviews. Only kept sources appear in ranked results.
+
+The home commands `/inboxstatus` and `/briefing` use [optional Google connections](docs/connections.md). Grok requires a separate manual invocation with explicit paid-call consent.
 
 Changes and tools on top of [Hermes Agent](https://github.com/NousResearch/hermes-agent) that turn its WhatsApp gateway into a personal assistant you control from one private group:
 

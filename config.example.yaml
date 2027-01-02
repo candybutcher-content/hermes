@@ -15,3 +15,9 @@ quick_commands:
   inbox:
     type: exec
     command: python C:/path/to/content/hermes/claude_inbox.py
+  inboxstatus:
+    type: exec
+    command: python C:/path/to/content/hermes/connections.py status
+  briefing:
+    type: exec
+    command: python C:/path/to/content/hermes/connections.py digest
