@@ -94,8 +94,13 @@ CODEX_NOTE = """You are Codex, and these rules replace the ones below where they
 
 
 def run(cmd, timeout, **kw):
+    # The gateway injects its own site-packages, which may target a different Python ABI.
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    if cmd[0] == "uv":
+        for key in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"):
+            env.pop(key, None)
     return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
-                          creationflags=HIDDEN, env={**os.environ, "PYTHONIOENCODING": "utf-8"}, **kw)
+                          creationflags=HIDDEN, env=env, **kw)
 
 
 def claude_problem():

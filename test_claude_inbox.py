@@ -10,6 +10,16 @@ import claude_inbox as ci
 A, B = "A" * 20, "B" * 20
 
 
+def test_gateway_packages_do_not_leak_into_uv(monkeypatch):
+    for name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "HERMES_AUTO_IDS"):
+        monkeypatch.setenv(name, "gateway")
+    monkeypatch.setattr(ci.subprocess, "run", lambda cmd, **kwargs: kwargs["env"])
+    env = ci.run(["uv", "run", "wa_inbox.py"], 10)
+    assert not {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"}.intersection(env)
+    assert env["HERMES_AUTO_IDS"] == "gateway"
+    assert env["PYTHONIOENCODING"] == "utf-8"
+
+
 def test_repeat_only_never_calls_reader(calls, monkeypatch):
     def fake(cmd, timeout, **kwargs):
         if "--batch" in cmd:
