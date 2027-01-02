@@ -1,5 +1,5 @@
 diff --git a/plugins/platforms/whatsapp/adapter.py b/plugins/platforms/whatsapp/adapter.py
-index 6650da7f8e2..95d44098962 100644
+index 6650da7..536c392 100644
 --- a/plugins/platforms/whatsapp/adapter.py
 +++ b/plugins/platforms/whatsapp/adapter.py
 @@ -387,7 +387,7 @@ _BRIDGE_PASSTHROUGH_ENV = (
@@ -11,8 +11,37 @@ index 6650da7f8e2..95d44098962 100644
      "WHATSAPP_CHUNK_DELAY_MS", "WHATSAPP_SEND_TIMEOUT_MS",
  )
  _TEXT_INJECT_EXTS = {".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".log", ".py", ".js", ".ts", ".html", ".css"}
+@@ -530,6 +530,20 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
+         self._bridge_process = managed_process
+         self._http_session = aiohttp.ClientSession()
+         self._poll_task = asyncio.create_task(self._poll_messages())
++        self._inbox_task = asyncio.create_task(self._watch_inbox())
++
++    async def _watch_inbox(self):
++        import runpy
++        plugin = Path(__file__).with_name("_inbox_watch.py")
++        while self._running:
++            try:
++                if plugin.is_file() and (self._session_path.parent / "inbox/auto.json").is_file():
++                    def check():
++                        runpy.run_path(str(plugin))["tick"](self._session_path.parent, self._bridge_port)
++                    await asyncio.to_thread(check)
++            except Exception as exc:
++                logger.warning("Auto Inbox deferred: %s", exc)
++            await asyncio.sleep(10)
+
+     async def _reuse_running_bridge(self, bridge_path: Path) -> bool:
+         """Adopt a connected bridge serving the on-disk bridge.js + same read-receipt config; else say why it restarts."""
+@@ -870,6 +884,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
+                 release_process_group_once_empty(self._bridge_process.pid, timeout=0)
+         if self._bridge_process or not getattr(self, "_runtime_status_platform_key", ""):
+             _unlink_quietly(self._session_path / "bridge.pid")
++        await cancel_task(getattr(self, "_inbox_task", None))
+         await cancel_task(self._poll_task)
+         if self._http_session and not self._http_session.closed:
+             await self._http_session.close()
 diff --git a/scripts/whatsapp-bridge/bridge.js b/scripts/whatsapp-bridge/bridge.js
-index 82b6ddf0eed..cf097ec1d2b 100644
+index 82b6ddf..4dba75c 100644
 --- a/scripts/whatsapp-bridge/bridge.js
 +++ b/scripts/whatsapp-bridge/bridge.js
 @@ -19,12 +19,12 @@
@@ -191,15 +220,23 @@ index 82b6ddf0eed..cf097ec1d2b 100644
          if (WHATSAPP_MODE === 'self-chat') {
            try {
              writeJsonLine({
-@@ -797,6 +900,7 @@ async function startSocket() {
+@@ -797,6 +900,15 @@ async function startSocket() {
          mediaType: event.mediaType,
          mediaUrls: event.mediaUrls,
        });
++      if (isHomeGroup && msg.key.fromMe && !event.hasMedia && !event.hasQuotedMessage) {
++        const c = getMessageContent(msg) || {};
++        const context = c.extendedTextMessage?.contextInfo;
++        const typed = c.conversation || c.extendedTextMessage?.text || '';
++        const inboxRequest = /^(?:(?:please|just|can you|could you) )*(?:inbox read|(?:read|check|process)(?: up)? (?:(?:all(?: of)? )?(?:the |my )?(?:new |unread )?(?:messages|posts|links)(?: in| on| from) )?(?:the |my )?(?:whatsapp )?inbox)(?: please)?[.!?]*$/i;
++        if (!context?.isForwarded && !context?.forwardingScore && !context?.quotedMessage
++            && inboxRequest.test(typed.trim().replace(/[ \t]+/g, ' '))) event.body = '/inbox';
++      }
 +      if (isHomeGroup && !event.body.startsWith('/')) event.body += takeDraftNews();
        messageQueue.push(event);
        emitDebugEvent({
          stage: 'queued',
-@@ -857,6 +961,110 @@ app.get('/messages', (req, res) => {
+@@ -857,6 +969,110 @@ app.get('/messages', (req, res) => {
  });
  
  // Send a message
@@ -310,7 +347,7 @@ index 82b6ddf0eed..cf097ec1d2b 100644
  app.post('/send', async (req, res) => {
    if (!sock || connectionState !== 'connected') {
      return res.status(503).json({ error: 'Not connected to WhatsApp' });
-@@ -868,23 +1076,7 @@ app.post('/send', async (req, res) => {
+@@ -868,23 +1084,7 @@ app.post('/send', async (req, res) => {
    }
  
    try {
@@ -335,7 +372,7 @@ index 82b6ddf0eed..cf097ec1d2b 100644
  
      res.json({
        success: true,
-@@ -1094,6 +1286,26 @@ app.post('/typing', async (req, res) => {
+@@ -1094,6 +1294,26 @@ app.post('/typing', async (req, res) => {
    }
  });
  
