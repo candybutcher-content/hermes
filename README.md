@@ -1,135 +1,72 @@
-# hermes
+<img src="docs/banner.png" alt="Hermes turns WhatsApp forwards into searchable ideas" width="100%">
 
-**Personal WhatsApp Inbox**
+Forward a reel or post to a private WhatsApp group. When you need the idea weeks later, search by project or technique and get the original link back.
 
-Forward public posts to a solo group called Inbox. In the home group, type `inbox read` or `/inbox`. Follow [automatic reading setup](docs/automation.md) for processing after five quiet minutes. The computer and gateway must be running. Use `python inbox_watch.py status` to check the timer.
+[![Windows tests](https://img.shields.io/github/actions/workflow/status/candybutcher-content/hermes/inbox.yml?branch=feature%2Fwhatsapp-inbox&label=Windows%20tests)](https://github.com/candybutcher-content/hermes/actions/workflows/inbox.yml)
+[![Last commit](https://img.shields.io/github/last-commit/candybutcher-content/hermes)](https://github.com/candybutcher-content/hermes/commits)
+[![Stars](https://img.shields.io/github/stars/candybutcher-content/hermes?style=flat)](https://github.com/candybutcher-content/hermes)
+[![Top language](https://img.shields.io/github/languages/top/candybutcher-content/hermes)](https://github.com/candybutcher-content/hermes)
 
-The reader checks canonical URLs before extraction, then fingerprints substantial text. Annotated and mixed messages still get reviewed to preserve extra instructions or new links. Public pages, X embeds and LinkedIn metadata are read without a model. Media may need transcription or slide interpretation. Codex handles relevance, project fit and difficult sources. Inaccessible items stay available for manual retry.
+## Try it without linking WhatsApp
 
-### Search from any project
+What happens if you forward the same hackathon twice? [The example](test_inbox_flow.py) runs the five-minute timer with a simulated clock, a fake reviewer and a temporary workbook. It checks for **one review, one Excel row and two acknowledgements**, then finds the saved post by searching for `Robotics`.
 
-Run these from the repository or use the absolute script path. Backfill reads local history and needs a connected bridge to identify the group. It never reacts to posts. Search works offline.
+On Windows with Git and [uv](https://docs.astral.sh/uv/) installed, run this in PowerShell. The Inbox changes are on [PR #6](https://github.com/candybutcher-content/hermes/pull/6).
+
+```powershell
+git clone --depth 1 --branch feature/whatsapp-inbox https://github.com/candybutcher-content/hermes.git
+cd hermes
+uv run --with pytest --with openpyxl python -m pytest -q test_inbox_flow.py
+```
+
+Output from a fresh checkout on Windows 11
+
+```text
+.                                                                        [100%]
+1 passed in 2.06s
+```
+
+## Use two chats
+
+This project extends [Hermes Agent](https://github.com/NousResearch/hermes-agent). You pair your existing WhatsApp account and create two groups with only you in them.
+
+| Where | What you do | What happens |
+| --- | --- | --- |
+| **Inbox** | Forward an Instagram reel, carousel, X post, LinkedIn post or web page. | With automatic reading enabled, five quiet minutes start a batch. Each new post resets the timer. |
+| **Hermes Agent** | Type `inbox read`, `check my inbox` or `/inbox`. | The reader checks the unread backlog immediately and returns a brief. Inaccessible posts stay unread. |
+| **Hermes Agent** | Ask for saved ideas about a project. | The reader can search notes, project names and source text. |
+| **Hermes Agent** | Ask for a reply to an allowed chat. | You get a draft. Type `send CODE` within 30 minutes to send it. |
+| **Hermes Agent** | Type `/inboxstatus` or `/briefing`. | Check optional connections or see unread email subjects and upcoming events. [Google setup](docs/connections.md) requires separate consent. |
+
+## Set up the live reader
+
+The bridge patch was built against Hermes Agent v0.23.0 (`90d6b98`) on Windows 11. You need a paired WhatsApp gateway, Python 3.11 or newer and a signed-in Codex CLI for the default reviewer.
+
+1. **Prepare a private workspace.** The reader expects the checkout inside a folder with your project descriptions and filing rules. See [the workspace template](docs/workspace.md). Keep private files outside the checkout.
+2. **Check the patch.** Run `python hermes_sync.py status`. For a clean installation, run `python hermes_sync.py apply`. If you already use the older patch, follow the [upgrade instructions](docs/automation.md) first. Stop on a conflict.
+3. **Configure the groups.** Use [env.example](env.example) as a reference for your local Hermes settings. Put your number on the owner list, the command group on the group allowlist and Inbox on the read list. Leave the send list empty unless you want drafts.
+4. **Register the commands.** Copy the quick commands from [config.example.yaml](config.example.yaml) into your Hermes configuration. Replace the example paths. Restart the gateway and bridge.
+5. **Enable the timer.** Once a message from Inbox is stored, run `python inbox_watch.py enable`. Use `/inbox` for older messages. Check the timer with `python inbox_watch.py status`, or turn it off with `python inbox_watch.py disable`.
+
+Run `python control.py` to manage read and draft permissions at `http://127.0.0.1:8765`. Restart the bridge after changing those settings.
+
+## Find an idea later
+
+From the checkout, import already handled posts once and search the local index. Import needs the connected bridge to identify Inbox. Search works offline.
 
 ```powershell
 uv run skills/whatsapp-reader/wa_library.py --backfill
 uv run skills/whatsapp-reader/wa_library.py --limit 5 "editing transitions"
 ```
 
-The private sibling directory `inbox-library` contains a plaintext SQLite index and generated Markdown topic pages. Keep it outside version control. Edit original lists and workbook rows, since exports are regenerated. Backfill adds missing records and retries unknown sources. It does not overwrite existing reviews. Only kept sources appear in ranked results.
+Each result includes a source URL, note, suggested action and any project matches. The private `inbox-library` folder contains the SQLite index and generated Markdown pages for topics such as editing, video generation, hooks and Grok. Edit the source lists because the topic pages are regenerated.
 
-The home commands `/inboxstatus` and `/briefing` use [optional Google connections](docs/connections.md). Grok requires a separate manual invocation with explicit paid-call consent.
+The tracker writes jobs, internships, hackathons, business ideas and project matches to `opportunities.xlsx`. If Excel locks the file, new rows wait in a local queue until the next tracker run.
 
-Changes and tools on top of [Hermes Agent](https://github.com/NousResearch/hermes-agent) that turn its WhatsApp gateway into a personal assistant you control from one private group:
+## What gets read and what can fail
 
-- The agent runs on your own WhatsApp number and only acts on messages **you** type in a home group (a group with just you in it).
-- It can **read** chats you choose, saved locally on your machine.
-- It can **draft** replies to chats you choose, and a draft is sent only when you approve it by typing `send CODE` in the home group.
-- A local **control page** lets you pick which chats it may read and draft for.
-
-Built and tested against Hermes Agent v0.23.0 (commit `90d6b98`) on Windows 11.
-
-## How it works
-
-Everything that differs from a stock Hermes install lives in this repo:
-
-| Path | What it is |
-|---|---|
-| `patches/hermes-agent.patch` | Changes to the Hermes WhatsApp bridge (`scripts/whatsapp-bridge/bridge.js`) and adapter (`plugins/platforms/whatsapp/adapter.py`), as a git patch against upstream |
-| `skills/whatsapp-reader/` | A Hermes skill: `wa_read.py` reads saved chats, `wa_draft.py` creates drafts |
-| `hermes_sync.py` | Applies the patch and skill to your Hermes install, or exports local edits back here |
-| `control.py` | Local control page on http://127.0.0.1:8765 |
-| `claude_inbox.py` | The `/inbox` command: Codex or Claude Code reads the Inbox group and the brief comes back on WhatsApp |
-| `env.example`, `config.example.yaml` | The settings these features need |
-
-What the patch adds to the bridge:
-
-- **Owner-only intake.** Messages you did not type are dropped (`WHATSAPP_OWNER_ONLY`).
-- **Replayed history is ignored.** WhatsApp replays recent messages on every reconnect; anything older than the bridge's start is skipped, so old chat lines never become commands.
-- **Home group.** One group becomes the agent's chat (`WHATSAPP_HOME_GROUP`); your "You" chat and every other chat are ignored.
-- **Message store.** Messages from chats in `WHATSAPP_READ_CHATS` are appended to one JSONL file per chat under `%LOCALAPPDATA%\hermes\whatsapp\store\`. Media is recorded as `[image]`, `[audio]` and so on; its content is not saved.
-- **Approval-gated drafts.** `POST /draft` posts a coded draft to the home group. The bridge sends it to the target chat only when you type `send CODE` within 30 minutes. Drafts are only allowed for chats in `WHATSAPP_SEND_CHATS`.
-- **Send lock.** Every send and edit endpoint returns 403 for any chat other than the home group, and outgoing text that looks like `send CODE` is refused, so the agent cannot send elsewhere or approve its own draft.
-- **`GET /groups`** lists your groups for the control page.
-
-## Setup
-
-Requirements: Hermes Agent installed with its WhatsApp gateway paired (`hermes whatsapp`), Python 3.11+, and git.
-
-1. Clone this repo.
-2. Apply the patch and install the skill:
-   ```
-   python hermes_sync.py apply
-   ```
-   It reports any settings from `env.example` that are missing from your Hermes `.env`.
-3. Add the settings from `env.example` to `%LOCALAPPDATA%\hermes\.env`:
-   - `WHATSAPP_ALLOWED_USERS`: your number, country code, digits only.
-   - `WHATSAPP_HOME_GROUP` and `WHATSAPP_GROUP_ALLOWED_USERS`: the ID of your home group (`<digits>@g.us`). The control page lists group IDs once the bridge is running.
-4. Merge what you need from `config.example.yaml` into `%LOCALAPPDATA%\hermes\config.yaml` (model order, local terminal, quiet progress).
-5. Start the gateway in your own terminal:
-   ```
-   hermes gateway
-   ```
-   The first WhatsApp connect usually logs `whatsapp connect timed out after 30s` and succeeds on the retry about 30 seconds later.
-
-## Usage
-
-**Control page**
-
-```
-python control.py
-```
-
-Open http://127.0.0.1:8765. Each chat has a **Read** and a **Draft** toggle. Changes are written to `.env`; press **Restart bridge** to apply them. The page only listens on 127.0.0.1.
-
-**In the home group**
-
-- `what's been happening in <group name> today?` reads the saved chat.
-- `draft a reply in <group name> saying I'll be late` makes a draft and posts its code.
-- `send CODE` (typed by you) sends that draft. Ignore a draft and it expires after 30 minutes.
-- `/inbox` makes Codex on the same computer (or Claude Code, with `READER = "claude"` at the top of `claude_inbox.py`) read everything new in your Inbox group, save the useful posts and send you a brief. If the reader is not logged in, or stops at a usage limit, you get that as the answer. It can write only to the idea lists named at the top of `claude_inbox.py`: Claude gets no shell, and Codex works in a sandbox on a copy, from which only those lists are taken back. Jobs, hackathons, business opportunities and project matches go to `opportunities.xlsx` through `wa_tracker.py`. It needs the `quick_commands` entry from `config.example.yaml`, and this repo inside a folder that has `inbox-other.md` and an `inbox-read` skill.
-- After adding or changing a skill, type `/new` so the next conversation loads it.
-
-## After a Hermes update
-
-`hermes update` stashes local changes to Hermes files, which removes the patch. Re-apply it:
-
-```
-python hermes_sync.py status
-python hermes_sync.py apply
-```
-
-If Hermes changed the same files, `apply` reports a conflict instead of breaking anything.
-
-If you edit the bridge or the skill inside your Hermes install, copy the edits back into this repo:
-
-```
-python hermes_sync.py export
-```
-
-## Restarting the bridge
-
-Restarting the gateway does not always restart the bridge: a new gateway can attach to the bridge process that is already running and keep its old code and settings. Check `http://127.0.0.1:3000/health`; if `uptime` is older than your restart, use the control page's **Restart bridge** button or kill the `bridge.js` node process. The gateway starts a fresh one.
-
-## Tests
-
-```
-uvx --with openpyxl pytest
-```
-
-## Limits
-
-- Tested only on Windows 11 with Hermes v0.23.0.
-- Only messages that arrive after a chat is added to `WHATSAPP_READ_CHATS` are saved, plus whatever WhatsApp replays on reconnect.
-- Saved messages are plain text on disk. Choose read chats with that in mind.
-- The model order on the control page is display-only.
-
-## Changelog
-
-### 0.1.0 (2026-11-07)
-
-- Owner-only intake and replayed-history filter for the WhatsApp bridge.
-- Home group support.
-- Message store and `whatsapp-reader` skill.
-- Approval-gated drafts and send lock.
-- Group listing endpoint and local control page.
-- `hermes_sync.py` to apply, check and export the patch.
+- **Duplicates.** A known bare link can skip the model entirely. The reader also compares substantial extracted text. A new note or several links in one message still warrant review.
+- **Media.** Public text and metadata are fetched first where supported. Reels can require audio transcription. Carousels may require image review. Private pages, deleted posts and long recordings can fail.
+- **Privacy.** Chat logs and the index are readable files on your PC. The configured AI reviewer receives material it reads, including relevant project context. Only add chats and documents you are comfortable sharing with that provider.
+- **Availability.** The timer runs while your computer and gateway are on. It cannot recover arbitrary WhatsApp history. After a Hermes update, check the patch again before processing new posts.
+- **Optional services.** Google access is read-only. Grok runs only through a separate manual command with explicit paid-call consent. See [connections and limits](docs/connections.md).
