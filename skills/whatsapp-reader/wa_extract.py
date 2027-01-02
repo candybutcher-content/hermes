@@ -50,11 +50,16 @@ def _public_socket(address, timeout, source_address=None):
         raise
 
 
-def _get(url, media):
+def _get(url, media, *, share=False):
     deadline = time.monotonic() + 12
     for _ in range(5):
         parts = urlsplit(url)
         host = _host(parts)
+        if share:
+            if host.removeprefix("www.") not in {"instagram.com", "threads.net", "threads.com"}:
+                return ""
+            if not parts.path.startswith("/share/"):
+                return url if re.search(r"/(?:p|reels?|tv|post)/[\w-]+", parts.path) else ""
         if re.match(r"^/(authwall|login|signin|checkpoint|uas/login)(?:/|$)", parts.path, re.I):
             return ""
         cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
@@ -72,7 +77,7 @@ def _get(url, media):
                 if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
                     url = urljoin(url, response.getheader("Location"))
                     continue
-                if response.status != 200 or response.headers.get_content_type() not in media:
+                if share or response.status != 200 or response.headers.get_content_type() not in media:
                     return ""
                 if response.getheader("Content-Encoding", "identity").lower() != "identity":
                     return ""
@@ -164,6 +169,13 @@ def _text(html, linkedin=False):
         if len(value) >= 32 and not WALL.search(value[:512]):
             return ((title + "\n" if title and title not in value else "") + value)[:MAX_TEXT]
     return ""
+
+
+def resolve_share(url):
+    try:
+        return _get(url, ("text/html",), share=True) or url
+    except (OSError, ValueError, http.client.HTTPException):
+        return url
 
 
 def extract(url):

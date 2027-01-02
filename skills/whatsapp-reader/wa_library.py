@@ -1,4 +1,4 @@
-﻿# /// script
+# /// script
 # requires-python = ">=3.11"
 # dependencies = ["openpyxl"]
 # ///
@@ -48,13 +48,13 @@ def signature(body):
     return ""
 
 
-def sources(msg, out):
+def sources(msg, out, *, offline=False):
     import wa_inbox as w
     for i, url in enumerate(w.URL_RE.findall(msg["text"])):
         path = w.link_file(msg, i, out)
         data = path.read_text(encoding="utf-8") if path.exists() else ""
         match = re.search(r"^- url: (\S+)", data, re.M)
-        url = match[1] if match else url
+        url = match[1] if match else (url if offline else w.resolve(url))
         caption, _, transcript = data.partition("## Caption")[2].partition("## Transcript")
         slides = [out / "slides" / (s + ".txt") for s in re.findall(r"slides[\\/]([\w-]+)\.jpg", transcript)]
         body = caption.strip() + "\n" + transcript.strip()
@@ -70,7 +70,7 @@ def save(db, msg, out, review, context="", only=None):
     action = review.get("action") or ""
     project = review.get("project") or ""
     verdict = review.get("verdict", "kept")
-    for key, url, body, digest in sources(msg, out):
+    for key, url, body, digest in sources(msg, out, offline=only is not None):
         if only and key != only:
             continue
         text = " ".join((note, action, context, body[:1200]))
@@ -124,7 +124,7 @@ def backfill(db, msgs, out, content):
     for msg in msgs:
         if msg["id"] not in finished:
             continue
-        for key, url, _, _ in sources(msg, out):
+        for key, url, _, _ in sources(msg, out, offline=True):
             matches = entries.get(key, [])
             if not matches and ":" in key:
                 matches = ids.get(key.split(":")[-1], [])
@@ -155,7 +155,9 @@ def main():
             export(db, folder)
         if args.query:
             for row in lookup(db, " ".join(args.query), args.limit):
-                print(json.dumps(dict(row), ensure_ascii=True))
+                item = dict(row)
+                item["evidence"] = item["evidence"][:750]
+                print(json.dumps(item, ensure_ascii=True))
         else:
             print(dict(db.execute("SELECT verdict,count(*) FROM ideas GROUP BY verdict")))
 

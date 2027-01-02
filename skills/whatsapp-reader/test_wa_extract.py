@@ -68,6 +68,18 @@ def test_redirect_to_private_address(monkeypatch):
     conn.close.assert_called_once()
 
 
+def test_share_only_follows_platform_redirects(monkeypatch):
+    conn = MagicMock()
+    res = conn.getresponse.return_value.__enter__.return_value
+    res.status = 302
+    url = "https://www.instagram.com/share/abc"
+    monkeypatch.setattr(w.http.client, "HTTPSConnection", MagicMock(return_value=conn))
+    res.getheader.return_value = "https://unrelated.example/p/xyz"
+    assert w.resolve_share(url) == url
+    res.getheader.return_value = "/reel/xyz"
+    assert w.resolve_share(url) == "https://www.instagram.com/reel/xyz"
+
+
 def test_bounded_response_and_plain_text(monkeypatch):
     conn = MagicMock()
     res = conn.getresponse.return_value.__enter__.return_value

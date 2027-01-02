@@ -7,6 +7,7 @@ import json
 import math
 import os
 from contextlib import closing
+from functools import lru_cache
 import re
 import sys
 import subprocess
@@ -49,14 +50,9 @@ def link_file(m, i, out):
     return out / f"{datetime.fromtimestamp(m['ts']):%Y%m%d}-{m['id']}-{i}.md"
 
 
+@lru_cache(maxsize=512)
 def resolve(url):
-    if urllib.parse.urlsplit(url).hostname in {"instagram.com", "www.instagram.com", "threads.net", "www.threads.net"} and SHARE_RE.search(url):
-        try:
-            with urllib.request.urlopen(url, timeout=10) as r:
-                return r.geturl()
-        except OSError:
-            pass
-    return url
+    return wa_extract.resolve_share(url) if SHARE_RE.search(url) else url
 
 
 def post_key(url):
@@ -74,7 +70,7 @@ def repeats(msgs, finished, out):
         for i, url in enumerate(URL_RE.findall(m["text"])):
             f = link_file(m, i, out)
             saved = re.search(r"^- url: (\S+)", f.read_text(encoding="utf-8"), re.M) if f.exists() else None
-            key = post_key(saved[1] if saved else resolve(url))
+            key = post_key(saved[1] if saved else (url if m["id"] in finished else resolve(url)))
             if key not in first:
                 first[key] = m, f
             elif m["id"] not in finished:
@@ -353,7 +349,6 @@ def split_batch(msgs, out, db):
 
 
 def fetch_all(todo, voices, out, model_name):
-    from functools import lru_cache
     from yt_dlp.utils import DownloadError
 
     @lru_cache
